@@ -2,8 +2,10 @@ import "server-only";
 import { createSupabaseServerClient } from "../supabase/server";
 import { hoursFromStates, normaliseStates, normaliseWeeklyDefault } from "../availability";
 import { busyStatesForPlans, normaliseBlocks } from "../plans";
+import { assignedKey, reminderPlan } from "../notifications";
 import { assigneesOf } from "../types";
 import type {
+  AppNotification,
   AvailabilityMap,
   AvailabilityStates,
   Invite,
@@ -321,6 +323,12 @@ export class SupabaseStore implements DataStore {
       if (!ids.length) return [];
     }
 
+    /*
+     * PostgREST parses this string: a comma or parenthesis in the user's
+     * search would end the term and inject another filter, and `%` / `_`
+     * are ilike wildcards — a search of "%" would match everything.
+     */
+    const search = filters.search ? filters.search.replace(/[(),%_\n\r\t]/g, "").trim() : "";
     const run = async (withAssignees: boolean) => {
       let q = sb
         .from("tasks")
@@ -329,7 +337,7 @@ export class SupabaseStore implements DataStore {
       if (ids) q = q.in("id", ids);
       if (filters.teamId) q = q.eq("team_id", filters.teamId);
       if (filters.status && filters.status !== "all") q = q.eq("status", filters.status);
-      if (filters.search) q = q.or(`title.ilike.%${filters.search}%,client.ilike.%${filters.search}%`);
+      if (search) q = q.or(`title.ilike.%${search}%,client.ilike.%${search}%`);
       return q;
     };
 
@@ -870,6 +878,143 @@ export class SupabaseStore implements DataStore {
     for (const [date, dayStates] of Object.entries(merged)) {
       await this.saveAvailabilityStates(orgId, input.userId, date, dayStates);
     }
+  }
+
+  /* ------------------------------ notifications ------------------------- */
+
+  /**
+   * Insert-once for a notification row, deliberately without `ON CONFLICT`.
+   *
+   * PostgreSQL applies the table's *select* policies to the row an
+   * `ON CONFLICT` statement proposes, so a row written for a teammate
+   * (`user_id` ≠ the writer) would be refused by `notifications_select_own`
+   * even though both insert policies allow it — verified against a real
+   * project: the conflict-target form fails with 42501 even on an empty
+   * table. A plain INSERT runs the `with check` rules only, and the unique
+   * index turns a repeat into `23505`, which means "already there".
+   *
+   * The batch goes in first (one round trip for a fresh bell). If any key
+   * already exists the whole statement rolls back, so the rows are retried
+   * one at a time — repeats answer 23505 and are ignored; anything else
+   * surfaces. A project without 0012 simply has no bell yet.
+   */
+  private async insertNotificationsOnce(
+    rows: Record<string, unknown>[],
+    context: string,
+  ): Promise<void> {
+    if (!rows.length) return;
+    const sb = await this.sb();
+    const { error } = await sb.from("notifications").insert(rows);
+    if (!error) return;
+    if (isMissingTable(error)) return;
+    if (error.code !== "23505") fail(error, context);
+    await Promise.all(
+      rows.map(async (row) => {
+        const { error: one } = await sb.from("notifications").insert(row);
+        if (one && !isMissingTable(one) && one.code !== "23505") fail(one, context);
+      }),
+    );
+  }
+
+  /**
+   * Reads the task (lead + join rows) and writes one row per assignee except
+   * the actor. RLS in 0012 re-checks that the actor is an admin of this org
+   * and that each recipient is genuinely on the task; insert-once is the
+   * unique index (see `insertNotificationsOnce`).
+   */
+  async notifyAssigned(orgId: string, taskId: string, actorId: string): Promise<void> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("tasks")
+      .select("assignee_id, task_assignees(user_id, position)")
+      .eq("org_id", orgId)
+      .eq("id", taskId)
+      .maybeSingle();
+    if (isMissingTable(error)) return; // no 0012 yet
+    if (error) fail(error, "read task for notification");
+    if (!data) return;
+    const row = data as Row;
+    const recipients = [
+      ...new Set([
+        ...mergeAssignees((row.assignee_id as string | null) ?? null, row.task_assignees),
+      ]),
+    ].filter((id) => id && id !== actorId);
+    if (!recipients.length) return;
+
+    await this.insertNotificationsOnce(
+      recipients.map((userId) => ({
+        org_id: orgId,
+        user_id: userId,
+        actor_id: actorId,
+        kind: "assigned",
+        task_id: taskId,
+        dedupe_key: assignedKey(taskId, userId),
+      })),
+      "notify assignees",
+    );
+  }
+
+  /**
+   * Same rules as the demo store (`reminderPlan`), writing through the
+   * reminder insert policy. A member only sees their own tasks, so their page
+   * load covers their own reminders; an admin's load covers the whole studio —
+   * either way every row that exists is correct, and the key keeps it once.
+   */
+  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date } = {}): Promise<void> {
+    const tasks = await this.listTasks(orgId);
+    const live = tasks.filter((t) => t.status !== "done");
+    const rows = reminderPlan(live, { now: opts.now ?? new Date(), tz: opts.tz });
+    if (!rows.length) return;
+    await this.insertNotificationsOnce(
+      rows.map((r) => ({
+        org_id: orgId,
+        user_id: r.userId,
+        actor_id: null,
+        kind: r.kind,
+        task_id: r.taskId,
+        dedupe_key: r.dedupeKey,
+      })),
+      "sync reminders",
+    );
+  }
+
+  async listNotifications(orgId: string, userId: string, limit = 30): Promise<AppNotification[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("notifications")
+      .select("id, org_id, user_id, actor_id, kind, task_id, dedupe_key, read_at, created_at")
+      .eq("org_id", orgId)
+      .eq("user_id", userId)
+      .order("created_at", { ascending: false })
+      .limit(limit);
+    if (error) {
+      if (isMissingTable(error)) return []; // no 0012 yet — an empty bell, not a crash
+      fail(error, "load notifications");
+    }
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      actorId: r.actor_id ?? null,
+      kind: r.kind as AppNotification["kind"],
+      taskId: r.task_id,
+      dedupeKey: r.dedupe_key,
+      readAt: r.read_at ?? null,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void> {
+    const sb = await this.sb();
+    let query = sb
+      .from("notifications")
+      .update({ read_at: new Date().toISOString() })
+      .eq("org_id", orgId)
+      .eq("user_id", userId)
+      .is("read_at", null);
+    if (ids && ids.length) query = query.in("id", ids);
+    const { error } = await query;
+    if (error && !isMissingTable(error)) fail(error, "mark notifications read");
   }
 
   async getJoinLink(orgId: string): Promise<JoinLink> {

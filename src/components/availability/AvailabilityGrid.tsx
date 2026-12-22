@@ -393,7 +393,7 @@ export function AvailabilityGrid({
                   return (
                     <div
                       key={hour}
-                      className="cell mx-[2px] my-1"
+                      className="cell mx-[2px] my-1.5"
                       data-date={date}
                       data-hour={hour}
                       data-state={state}

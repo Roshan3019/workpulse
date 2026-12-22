@@ -208,6 +208,51 @@ export interface PlannedBlock extends TaskPlan {
 /* --------------------------------------------------------------------------
    Teams
    -------------------------------------------------------------------------- */
+/* ------------------------------ notifications ---------------------------- */
+
+/**
+ * Why a notification exists. All three hang off a task, and the words the
+ * member reads are derived from the task itself at render time — a row carries
+ * no free text, so nothing about the message can be forged by whoever wrote it.
+ *
+ *  assigned   an admin put this task on somebody (never the actor themself)
+ *  due_soon   the deadline is inside the next 24 hours
+ *  due_today  9am on the deadline day has passed (the second reminder)
+ */
+export type NotificationKind = "assigned" | "due_soon" | "due_today";
+
+/** One inbox row. `dedupeKey` is what makes every kind insert-once. */
+export interface AppNotification {
+  id: string;
+  orgId: string;
+  /** The recipient. */
+  userId: string;
+  /** Who caused it — the assigning admin; null for deadline reminders. */
+  actorId: string | null;
+  kind: NotificationKind;
+  taskId: string;
+  /** Stable unique key, e.g. `assigned:{taskId}:{userId}`. See lib/notifications. */
+  dedupeKey: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+/** What the bell renders: the row plus the copy built from its task. */
+export interface NotificationItem {
+  id: string;
+  kind: NotificationKind;
+  taskId: string;
+  title: string;
+  body: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface NotificationFeed {
+  items: NotificationItem[];
+  unread: number;
+}
+
 export interface Team {
   id: string;
   orgId: string;

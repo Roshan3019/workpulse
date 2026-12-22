@@ -169,6 +169,25 @@ export function countdownLabel(dateISO: string, time?: string | null, now = new 
   return `In ${Math.round(days / 7)} weeks`;
 }
 
+/**
+ * "just now", "5m ago", "3h ago", "2d ago", then a plain date past a week.
+ * Used by the notification bell, where "3 days ago" is friendlier than a
+ * timestamp but a month-old date beats "30d ago".
+ */
+export function timeAgo(iso: string, now = new Date()): string {
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "";
+  const ms = now.getTime() - then;
+  if (ms < 60_000) return "just now";
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 7) return `${d}d ago`;
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 /** Hours between start date and due date — the "float" a task has. */
 export function timingWindowDays(startISO: string | null, dueISO: string | null): number | null {
   if (!startISO || !dueISO) return null;

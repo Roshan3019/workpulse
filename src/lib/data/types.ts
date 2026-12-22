@@ -1,4 +1,5 @@
 import type {
+  AppNotification,
   AvailabilityMap,
   AvailabilityStates,
   Invite,
@@ -168,6 +169,26 @@ export interface DataStore {
     orgId: string,
     input: { taskId: string; userId: string; date: string; blocks: PlanBlockInput[] },
   ): Promise<void>;
+
+  // notifications ----------------------------------------------------------
+  /**
+   * Ping everyone currently on the task — except the actor — that they were
+   * assigned it. Insert-once per (task, person): re-saving a task never
+   * double-notifies, but adding somebody later does notify them.
+   * Never throws for a missing 0012: a bell that is not installed must not
+   * fail the save that triggered it.
+   */
+  notifyAssigned(orgId: string, taskId: string, actorId: string): Promise<void>;
+  /**
+   * Create any deadline reminders the rules call for right now (24h window,
+   * then 9am on the day — see lib/notifications). Idempotent; called on every
+   * app page load, cheap because of the dedupe key.
+   */
+  syncReminders(orgId: string, opts?: { tz?: string | null; now?: Date }): Promise<void>;
+  /** One person's inbox, newest first. Empty when 0012 is not applied. */
+  listNotifications(orgId: string, userId: string, limit?: number): Promise<AppNotification[]>;
+  /** Mark some — or, with ids omitted, all — of one person's rows read. */
+  markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void>;
 }
 
 /* ==========================================================================
@@ -245,6 +266,8 @@ export interface MemoryDatabase {
   weeklyDefaults: Record<string, WeeklyDefault>;
   /** One entry per planned block; see `setTaskPlan` for the shape. */
   taskPlans: TaskPlan[];
+  /** The demo inbox; keyed the same way the real table is (dedupe_key). */
+  notifications: AppNotification[];
   demoUsers: (Profile & { role: OrgRole; capacity: number })[];
 }
 
@@ -406,6 +429,7 @@ export function seedMemory(): MemoryDatabase {
     // Seeded so the share flow is demoable without creating one first.
     weeklyDefaults: {},
     taskPlans,
+    notifications: [],
     joinLinks: {
       [org.id]: {
         orgId: org.id,
