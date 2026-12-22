@@ -232,13 +232,16 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
             The week: hours across the top, days down the side — the same
             orientation as the team-slot card, so "8a to 12p on Monday" reads the
             same way in both places.
+            Cells sit 6px apart both ways (the client's "make some padding
+            between the tabs"): at 3px, with the rows touching, a run of painted
+            hours read as one slab and you could not see where a day ended.
           */}
           <div className="overflow-x-auto">
             <div className="min-w-[560px]">
               {/* hour rule */}
               <div className="mb-1 flex items-center gap-2">
                 <span className="w-9 shrink-0" aria-hidden="true" />
-                <div className="flex flex-1 gap-[3px]">
+                <div className="flex flex-1 gap-1.5">
                   {WORK_HOURS.map((hour) => (
                     <div
                       key={hour}
@@ -253,13 +256,16 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
                 <span className="w-10 shrink-0" aria-hidden="true" />
               </div>
 
+              {/* Rows used to sit flush against each other — the gaps now
+                  match the columns, so the week reads as a grid of cells. */}
+              <div className="flex flex-col gap-1.5">
               {DAY_LABELS.map((label, day) => {
                 const dayStates = week[day] ?? {};
                 const counts = countStates(dayStates);
                 return (
                   <div key={label} className="flex items-center gap-2">
                     <span className="w-9 shrink-0 text-[11.5px] font-medium text-muted">{label}</span>
-                    <div className="flex flex-1 touch-none gap-[3px] select-none">
+                    <div className="flex flex-1 touch-none gap-1.5 select-none">
                       {WORK_HOURS.map((hour) => {
                         const state = (dayStates[hour] ?? "unassigned") as CellState;
                         return (
@@ -276,7 +282,7 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
                             title={`${label} ${hourLabel(hour)}–${hourLabel(hour + 1)} · ${
                               state === "unassigned" ? "not set" : state
                             }`}
-                            className={`h-6 min-w-0 flex-1 cursor-pointer touch-none rounded-[4px] transition-colors duration-150 ${
+                            className={`h-7 min-w-0 flex-1 cursor-pointer touch-none rounded-[5px] transition-colors duration-150 ${
                               hour % 2 === 0 ? "" : "hidden sm:block"
                             } ${
                               state === "free"
@@ -295,6 +301,7 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
                   </div>
                 );
               })}
+              </div>
             </div>
           </div>
 

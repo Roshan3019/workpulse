@@ -1,6 +1,6 @@
 import { AppShell } from "@/components/layout/AppShell";
-import { orgMembers } from "@/lib/data/request-cache";
-import { requireSession } from "@/lib/session";
+import { notificationFeed, orgMembers } from "@/lib/data/request-cache";
+import { getUserTimeZone, requireSession } from "@/lib/session";
 
 /*
  * NOTE: the function region deliberately is NOT set here.
@@ -15,11 +15,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const session = await requireSession();
   // Shared with the page via React's request cache — see lib/data/request-cache.
   const members = await orgMembers(session.organization.id);
+  /*
+   * The bell: create whatever deadline reminders are due (idempotent), then
+   * read the inbox. `notificationFeed` never throws, so a project without
+   * 0012 renders an empty bell instead of a dead app.
+   */
+  const feed = await notificationFeed(
+    session.organization.id,
+    session.membership.userId,
+    await getUserTimeZone(),
+  );
 
   return (
     <AppShell
       session={session}
       seatsUsed={members.length}
+      notifications={feed}
     >
       {children}
     </AppShell>

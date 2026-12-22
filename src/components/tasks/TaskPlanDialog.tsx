@@ -10,6 +10,7 @@ import {
   blockHours,
   minutesLabel,
   normaliseBlocks,
+  removeHourFromBlocks,
   type PlanDraft,
 } from "@/lib/plans";
 import type { AvailabilityStates, TaskPlan } from "@/lib/types";
@@ -22,6 +23,10 @@ import type { AvailabilityStates, TaskPlan } from "@/lib/types";
  * *means* here: a drag is one block, so 2pm→6pm becomes a single 4-hour bar
  * rather than four decisions, and anything the member already planned that
  * touches it merges instead of sitting next to it with a seam.
+ *
+ * And the reverse, which the client asked for after trying to un-pick hours:
+ * a plain click on a planned hour takes *that hour* out. Without it the only
+ * way back was "Clear this day", which threw away the whole day's work.
  *
  * The small overlap note exists because planning hours marks that time busy:
  * if a block lands on hours they had marked free, they can see that it replaced
@@ -115,6 +120,12 @@ export function TaskPlanDialog({
 
   const dragging = useRef(false);
   const painted = useRef<Set<string>>(new Set());
+  /**
+   * What the current press started on, so `pointerup` can tell a *click*
+   * (press and release on the same hour → deselect it) from a drag (which is
+   * resizing and must not delete anything under the finger).
+   */
+  const press = useRef<{ hour: number; inside: PlanDraft | null; moved: boolean } | null>(null);
 
   /** Every hour any block covers, for a quick "is this painted" test. */
   const covered = useMemo(() => {
@@ -180,15 +191,35 @@ export function TaskPlanDialog({
       if (!cell) return;
       const hour = Number(cell.dataset.planHour);
       if (Number.isNaN(hour)) return;
+      /* A wobble inside the pressed cell is not a drag — without this guard a
+         1px tremble over a planned hour would shrink the whole block to it. */
+      if (press.current && hour === press.current.hour && !press.current.moved) return;
+      if (press.current && hour !== press.current.hour) press.current.moved = true;
       paintTo(hour);
     };
+    const onUp = () => {
+      const was = press.current;
+      end();
+      /*
+       * Press and release on the same planned hour, without travelling: the
+       * member is taking that hour out — the click version of the Enter key.
+       * A drag (moved) and a click on an *unpainted* hour (inside === null,
+       * which painted one hour on the way down) are left alone.
+       */
+      if (was && !was.moved && was.inside) {
+        setBlocks((prev) => removeHourFromBlocks(prev, was.hour, date));
+        setSaved(null);
+        setError(null);
+      }
+    };
+    const onCancel = () => end(); // an aborted gesture deletes nothing
     window.addEventListener("pointermove", onMove, { passive: false });
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     return () => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, date, blocks]);
@@ -207,12 +238,7 @@ export function TaskPlanDialog({
         const inside = prev.find((b) => b.startHour <= hour && b.endHour > hour);
         /* Enter on a planned hour takes that hour out; Enter on a bare hour
            paints that hour. Arrow keys can then stretch it (see `nudge`). */
-        if (inside) {
-          const rest = prev.filter((b) => b !== inside);
-          if (inside.startHour < hour) rest.push({ ...inside, endHour: hour });
-          if (inside.endHour > hour + 1) rest.push({ ...inside, startHour: hour + 1 });
-          return normaliseBlocks(rest);
-        }
+        if (inside) return removeHourFromBlocks(prev, hour, date);
         const booked = prev.reduce((sum, b) => sum + b.minutes, 0);
         const estimate = Math.max(0, Math.round(Number(task.estHours || 0) * 60));
         const spare = Math.max(0, estimate - booked);
@@ -234,6 +260,7 @@ export function TaskPlanDialog({
     const inside = blocks.find((b) => b.startHour <= hour && b.endHour > hour);
     painted.current.clear();
     dragging.current = true;
+    press.current = { hour, inside: inside ?? null, moved: false };
     if (inside) {
       /*
        * Resize from the far edge: pressing 2pm inside a 2–6 block and dragging
@@ -293,8 +320,15 @@ export function TaskPlanDialog({
         setError(result.error);
         return;
       }
-      setSaved(`Saved. ${totalHours}h on ${date} is now busy on your calendar.`);
+      /*
+       * Save and get out of the way. The client's ask: "once user will select
+       * their task hours and click on save my hours, than that box should be
+       * closed automatically". The card behind the dialog re-renders with the
+       * new plan via `router.refresh()`, which is where the summary lives now —
+       * a success banner inside a dialog that is closing would only flash.
+       */
       router.refresh();
+      onClose();
     });
   }
 
@@ -331,8 +365,8 @@ export function TaskPlanDialog({
             </p>
             <h2 className="mt-1 truncate text-[19px] font-semibold">{task.title}</h2>
             <p className="mt-1 text-[12.5px] text-muted">
-              Drag across the hours you&apos;ll work on this. They show on your admin&apos;s team view
-              as one block with the task name.
+              Drag across the hours you&apos;ll work on this — click a planned hour to take it out.
+              They show on your admin&apos;s team view as one block with the task name.
             </p>
           </div>
           <button

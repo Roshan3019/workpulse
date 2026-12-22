@@ -121,18 +121,32 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
   };
 
   const id = String(formData.get("id") ?? "");
+  let savedId = id;
   try {
     if (id) {
       await store.updateTask(orgId, id, patch);
     } else {
-      await store.createTask(
+      const created = await store.createTask(
         orgId,
         { ...patch, description: parsed.data.description || null },
         session.user.id,
       );
+      savedId = created.id;
     }
   } catch (error) {
     return { error: (error as Error).message };
+  }
+
+  /*
+   * The client's notification ask: assigning a task has to reach the
+   * freelancer. One insert-once ping per person on the task (never the admin
+   * who did the assigning), and a bell that cannot ring must never cost the
+   * admin the save they just made — hence the catch.
+   */
+  try {
+    await store.notifyAssigned(orgId, savedId, session.user.id);
+  } catch {
+    /* no 0012 yet, or a transient write failure: the task itself is saved */
   }
 
   refresh();

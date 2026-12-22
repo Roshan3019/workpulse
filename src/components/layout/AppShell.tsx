@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { Avatar, Badge, Logo } from "@/components/ui";
-import { ROLE_LABEL, isAdminRole, type Session } from "@/lib/types";
+import { NotificationsBell } from "@/components/layout/NotificationsBell";
+import { ROLE_LABEL, isAdminRole, type NotificationFeed, type Session } from "@/lib/types";
 import { signOut } from "@/lib/actions/auth";
 
 const ICONS: Record<string, ReactNode> = {
@@ -93,10 +94,13 @@ const ADMIN_NAV: NavItem[] = [
 export function AppShell({
   session,
   seatsUsed,
+  notifications,
   children,
 }: {
   session: Session;
   seatsUsed: number;
+  /** Preloaded by the app layout: the bell's rows + unread count. */
+  notifications: NotificationFeed;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -133,7 +137,12 @@ export function AppShell({
       {/* ---------------- sidebar (desktop) ---------------- */}
       <aside className="sticky top-0 hidden h-screen w-[232px] shrink-0 flex-col border-r border-line bg-white px-3 py-4 lg:flex">
         <Logo subtitle={admin ? "Admin console" : "Freelancer view"} href="/app" />
-        <div className="mt-7 flex-1">{navLinks}</div>
+        <div className="mt-7 flex-1">
+          {navLinks}
+          <div className="mt-1">
+            <NotificationsBell feed={notifications} admin={admin} align="left" variant="nav" />
+          </div>
+        </div>
 
         <div className="border-t border-line pt-3.5">
           <div className="flex items-center justify-between">
@@ -179,6 +188,7 @@ export function AppShell({
             <Logo subtitle={admin ? "Admin console" : "Freelancer view"} href="/app" />
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <NotificationsBell feed={notifications} admin={admin} align="right" variant="icon" />
             <Avatar
               id={session.user.id}
               name={session.user.fullName}

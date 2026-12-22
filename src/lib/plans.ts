@@ -91,6 +91,37 @@ export function normaliseBlocks(blocks: PlanDraft[]): PlanDraft[] {
   return merged;
 }
 
+/**
+ * Take one hour out of the blocks — what a click (or Enter) on a *planned*
+ * hour means: "not that hour after all".
+ *
+ * The block splits when the hour sits in the middle, because two runs with a
+ * hole between them are two blocks as far as the grid is concerned. The effort
+ * is kept in proportion to what survives and capped to the hours that remain —
+ * without the cap, removing an hour from a 4-hour/240-minute block would leave
+ * 3 hours holding 240 minutes, and the save would be rejected by
+ * `validatePlanBlock` ("more time than the block is long").
+ *
+ * Returns the same array untouched when the hour is not planned, so callers
+ * can use it as a pure toggle.
+ */
+export function removeHourFromBlocks(blocks: PlanDraft[], hour: number, date: string): PlanDraft[] {
+  const inside = blocks.find((b) => b.date === date && b.startHour <= hour && b.endHour > hour);
+  if (!inside) return blocks;
+
+  const left = hour - inside.startHour; // hours kept before the hole
+  const right = inside.endHour - (hour + 1); // hours kept after it
+  const remaining = left + right;
+  /* Effort that fits in the hours that survive, split by their length. */
+  const kept = Math.min(inside.minutes, remaining * 60);
+  const leftMinutes = remaining ? Math.round((kept * left) / remaining) : 0;
+
+  const rest = blocks.filter((b) => b !== inside);
+  if (left > 0) rest.push({ ...inside, endHour: hour, minutes: leftMinutes });
+  if (right > 0) rest.push({ ...inside, startHour: hour + 1, minutes: kept - leftMinutes });
+  return normaliseBlocks(rest);
+}
+
 /** Hours covered by any block on a date. */
 export function plannedHoursOn(blocks: PlanDraft[], date: string): Set<number> {
   const out = new Set<number>();

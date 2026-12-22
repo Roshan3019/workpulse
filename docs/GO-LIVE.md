@@ -244,6 +244,12 @@ reading "busy" with nothing on the calendar to explain them). Re-running the
 whole file is safe; every statement in it is `create or replace` / `drop … if
 exists` / `create table if not exists`.
 
+The in-app notification bell needs migration **`0012_notifications.sql`** (the
+`notifications` table, its insert-once key and the two write policies). It is
+idempotent — run it in **SQL Editor → New query** like the others. Without it
+the app still loads: every notification query answers as an empty inbox, so
+the bell just shows no unread items instead of failing a page.
+
 ---
 
 ## Step 9 — Smoke test (2 minutes)

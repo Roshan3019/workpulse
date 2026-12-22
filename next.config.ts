@@ -39,6 +39,12 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          /* Browsing-context isolation: no other tab can reach this one. */
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+          /* Our documents and assets are not for other sites to embed. */
+          { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+          /* Legacy plugin vectors (Flash/PDF) may not treat us as a source. */
+          { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
           {
             key: "Strict-Transport-Security",
             value: "max-age=63072000; includeSubDomains; preload",

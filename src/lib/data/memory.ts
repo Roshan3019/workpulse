@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type {
+  AppNotification,
   AvailabilityMap,
   AvailabilityStates,
   Invite,
@@ -20,6 +21,7 @@ import type {
   WeeklyDefault,
 } from "../types";
 import { hoursFromStates, normaliseWeeklyDefault, statesFromHours } from "../availability";
+import { assignedKey, reminderPlan } from "../notifications";
 import { busyStatesForPlans, normaliseBlocks } from "../plans";
 import { PLANS, assigneesOf } from "../types";
 import { seedMemory, type MemoryDatabase } from "./types";
@@ -187,9 +189,12 @@ export class MemoryStore implements DataStore {
   }
 
   async deleteTask(orgId: string, taskId: string): Promise<void> {
-    const list = db().tasks;
+    const d = db();
+    const list = d.tasks;
     const i = list.findIndex((x) => x.orgId === orgId && x.id === taskId);
     if (i >= 0) list.splice(i, 1);
+    /* Same cascade the database has (0012): no inbox row for a dead task. */
+    d.notifications = d.notifications.filter((n) => n.taskId !== taskId);
   }
 
   async getAvailability(
@@ -582,6 +587,74 @@ export class MemoryStore implements DataStore {
     const hours = hoursFromStates(existing[input.date] ?? {});
     if (hours.length) legacy[input.date] = hours;
     else delete legacy[input.date];
+  }
+
+  /* ------------------------------ notifications ------------------------- */
+
+  /**
+   * Insert-once by (org, dedupeKey) — the same contract as the real table's
+   * unique index, so demo mode and production can never disagree about what
+   * "already notified" means.
+   */
+  private pushNotice(row: Omit<AppNotification, "id" | "readAt" | "createdAt">): void {
+    const d = db();
+    if (d.notifications.some((n) => n.orgId === row.orgId && n.dedupeKey === row.dedupeKey)) return;
+    d.notifications.push({
+      id: randomUUID(),
+      readAt: null,
+      createdAt: new Date().toISOString(),
+      ...row,
+    });
+  }
+
+  async notifyAssigned(orgId: string, taskId: string, actorId: string): Promise<void> {
+    const d = db();
+    const task = d.tasks.find((t) => t.id === taskId && t.orgId === orgId);
+    if (!task) return;
+    for (const userId of new Set(assigneesOf(task))) {
+      if (userId === actorId) continue;
+      this.pushNotice({
+        orgId,
+        userId,
+        actorId,
+        kind: "assigned",
+        taskId,
+        dedupeKey: assignedKey(taskId, userId),
+      });
+    }
+  }
+
+  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date } = {}): Promise<void> {
+    const d = db();
+    const live = d.tasks.filter((t) => t.orgId === orgId && t.status !== "done");
+    for (const candidate of reminderPlan(live, { now: opts.now ?? new Date(), tz: opts.tz })) {
+      this.pushNotice({
+        orgId,
+        userId: candidate.userId,
+        actorId: null,
+        kind: candidate.kind,
+        taskId: candidate.taskId,
+        dedupeKey: candidate.dedupeKey,
+      });
+    }
+  }
+
+  async listNotifications(orgId: string, userId: string, limit = 30): Promise<AppNotification[]> {
+    return db()
+      .notifications.filter((n) => n.orgId === orgId && n.userId === userId)
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .slice(0, limit);
+  }
+
+  async markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void> {
+    const want = ids && ids.length ? new Set(ids) : null;
+    const readAt = new Date().toISOString();
+    for (const n of db().notifications) {
+      if (n.orgId === orgId && n.userId === userId && !n.readAt && (!want || want.has(n.id))) {
+        n.readAt = readAt;
+      }
+    }
   }
 
   async listInvites(orgId: string): Promise<Invite[]> {

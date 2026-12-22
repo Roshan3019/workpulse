@@ -1,8 +1,9 @@
 import "server-only";
 import { cache } from "react";
 import { env } from "../env";
+import { noticeCopy } from "../notifications";
 import { getStore } from "./index";
-import type { Member } from "../types";
+import type { Member, NotificationFeed, NotificationItem } from "../types";
 
 /**
  * Request-scoped memoisation.
@@ -38,3 +39,63 @@ export const currentUserId = cache(async (): Promise<string | null> => {
 export const orgMembers = cache(async (orgId: string): Promise<Member[]> => {
   return getStore().listMembers(orgId);
 });
+
+/**
+ * The signed-in person's bell: create whatever reminders are due right now,
+ * then read the inbox back with the copy attached.
+ *
+ * Deliberately *not* wrapped in `cache()` — it writes (the idempotent
+ * reminder sync), and the cache rules at the top of this file keep mutations
+ * out. The read half is still one round trip per render, and the write half
+ * is a no-op insert once the keys exist.
+ *
+ * Never throws: a database without 0012, or a reminder that cannot be
+ * written, must leave an empty bell rather than a blank page.
+ */
+export async function notificationFeed(
+  orgId: string,
+  userId: string,
+  tz: string | null,
+): Promise<NotificationFeed> {
+  const store = getStore();
+  try {
+    await store.syncReminders(orgId, { tz });
+  } catch {
+    /* no 0012 / transient failure — the inbox below still renders */
+  }
+
+  let notices;
+  try {
+    notices = await store.listNotifications(orgId, userId, 30);
+  } catch {
+    return { items: [], unread: 0 };
+  }
+  if (!notices.length) return { items: [], unread: 0 };
+
+  /* Copy comes from the task and the actor — one query each, batched. */
+  const [tasks, members] = await Promise.all([store.listTasks(orgId), orgMembers(orgId)]);
+  const taskById = new Map(tasks.map((t) => [t.id, t]));
+  const nameOf = (id: string | null) =>
+    id ? (members.find((m) => m.userId === id)?.profile.fullName ?? null) : null;
+
+  const items: NotificationItem[] = [];
+  for (const notice of notices) {
+    const task = taskById.get(notice.taskId);
+    if (!task) continue; // deleted task; the row cascades away with it
+    const { title, body } = noticeCopy({
+      kind: notice.kind,
+      task,
+      actorName: nameOf(notice.actorId),
+    });
+    items.push({
+      id: notice.id,
+      kind: notice.kind,
+      taskId: notice.taskId,
+      title,
+      body,
+      read: Boolean(notice.readAt),
+      createdAt: notice.createdAt,
+    });
+  }
+  return { items, unread: items.filter((i) => !i.read).length };
+}

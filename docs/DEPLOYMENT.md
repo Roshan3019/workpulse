@@ -181,5 +181,7 @@ can't drift apart.
 4. **Auto-scheduling** — drag a task onto the calendar; the app proposes slots from free hours vs
    estimate.
 5. **Time tracking** — log actual hours, then utilisation uses actuals instead of estimates.
-6. **Notifications** — deadline reminders via email/WhatsApp; weekly utilisation digest.
+6. **Notifications** — the in-app bell (assignment notices, 24-hour and
+   due-morning deadline reminders) ships now; email/WhatsApp channels and a
+   weekly utilisation digest are still to come.
 7. **Exports** — CSV/PDF per client for invoicing.

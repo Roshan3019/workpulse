@@ -67,6 +67,33 @@ export async function rotateJoinLinkAction(): Promise<ActionResult> {
 /* Join requests (the requester's side)                                       */
 /* -------------------------------------------------------------------------- */
 
+/*
+ * Ask-to-join is the one write a signed-in stranger can fire at any studio
+ * through a link, so it gets a cheap in-memory throttle — per server
+ * instance, which is enough to blunt hammering; the row-level rules and the
+ * duplicate check still decide what actually lands.
+ */
+const JOIN_ASK_WINDOW_MS = 10 * 60_000;
+const JOIN_ASK_LIMIT = 5;
+const joinAskLog = new Map<string, number[]>();
+
+function joinAskAllowed(key: string): boolean {
+  const now = Date.now();
+  const kept = (joinAskLog.get(key) ?? []).filter((t) => now - t < JOIN_ASK_WINDOW_MS);
+  if (kept.length >= JOIN_ASK_LIMIT) {
+    joinAskLog.set(key, kept);
+    return false;
+  }
+  kept.push(now);
+  joinAskLog.set(key, kept);
+  if (joinAskLog.size > 5_000) {
+    for (const [k, times] of joinAskLog) {
+      if (times.every((t) => now - t >= JOIN_ASK_WINDOW_MS)) joinAskLog.delete(k);
+    }
+  }
+  return true;
+}
+
 /**
  * Ask to join. Signed in is the only requirement.
  *
@@ -80,9 +107,14 @@ export async function requestToJoinAction(token: string, note?: string): Promise
   const ctx = await getAuthContext();
   if (!ctx) redirect(`/login?next=${encodeURIComponent(`/join/${token}`)}`);
 
+  if (!joinAskAllowed(`join:${ctx.user.id}`)) {
+    return { error: "That was quick — wait a few minutes before asking again." };
+  }
+
   let alreadyPending = false;
   try {
-    const result = await getStore().requestToJoin(token, ctx.user.id, note ?? null);
+    const trimmed = (note ?? "").trim().slice(0, 500);
+    const result = await getStore().requestToJoin(token, ctx.user.id, trimmed || null);
     alreadyPending = result.alreadyPending;
   } catch (error) {
     return { error: (error as Error).message };
