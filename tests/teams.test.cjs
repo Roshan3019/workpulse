@@ -160,8 +160,19 @@ const OWNER = "11111111-1111-4111-8111-111111111111";
   check("creating a team slugifies the name", made.slug === "video-motion", made.slug);
   check("members are stored on the new team", made.memberIds.length === 2);
 
-  const dupe = await store.createTeam(DEMO_ORG_ID, "Video & Motion", []);
-  check("a duplicate name gets a distinct slug", dupe.slug !== made.slug, dupe.slug);
+  /*
+   * One name per studio: the second "Video & Motion" used to sail through
+   * and come back as "video-motion-2" — the duplicate-team bug itself. The
+   * store now refuses it (and 0013's unique index refuses it again at the
+   * database), so this asserts the refusal rather than the suffix.
+   */
+  let dupeRejected = false;
+  try {
+    await store.createTeam(DEMO_ORG_ID, "Video & Motion", []);
+  } catch (e) {
+    dupeRejected = /already exists/i.test(e.message);
+  }
+  check("a duplicate team name is refused by the store", dupeRejected);
 
   const twice = await store.createTeam(DEMO_ORG_ID, "Video & Motion 2", [KABIR, KABIR]);
   check("the same person cannot be added twice", twice.memberIds.length === 1);

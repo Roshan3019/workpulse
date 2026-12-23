@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Avatar, Badge, Logo } from "@/components/ui";
 import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { ROLE_LABEL, isAdminRole, type NotificationFeed, type Session } from "@/lib/types";
+import { isNavActive } from "@/lib/nav";
 import { signOut } from "@/lib/actions/auth";
 
 const ICONS: Record<string, ReactNode> = {
@@ -108,8 +109,7 @@ export function AppShell({
   const admin = isAdminRole(session.membership.role);
   const nav = admin ? ADMIN_NAV : MEMBER_NAV;
 
-  const isActive = (href: string) =>
-    href === "/app" ? pathname === "/app" : pathname.startsWith(href);
+  const isActive = (href: string) => isNavActive(pathname, href);
 
   const navLinks = (
     <nav className="flex flex-col gap-1">

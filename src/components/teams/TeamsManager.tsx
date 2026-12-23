@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Avatar } from "@/components/ui";
@@ -31,15 +31,31 @@ export function TeamsManager({ teams, members }: { teams: Team[]; members: Membe
     setError(null);
   }
 
-  async function submit(formData: FormData) {
+  /*
+   * React does not disable a form's submit button while its action runs, so
+   * a double-click would fire two creates. One submission at a time: the
+   * in-flight ref swallows the second click, the transition paints
+   * "Creating…", and the button is disabled while it lasts.
+   */
+  const inFlight = useRef(false);
+
+  function submit(formData: FormData) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setError(null);
-    const result = await saveTeamAction(formData);
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-    close();
-    router.refresh();
+    startTransition(async () => {
+      try {
+        const result = await saveTeamAction(formData);
+        if (result.error) {
+          setError(result.error);
+          return;
+        }
+        close();
+        router.refresh();
+      } finally {
+        inFlight.current = false;
+      }
+    });
   }
 
   function remove(team: Team) {
@@ -214,8 +230,8 @@ export function TeamsManager({ teams, members }: { teams: Team[]; members: Membe
             <button type="button" onClick={close} className="btn-ghost btn-sm">
               Cancel
             </button>
-            <button type="submit" className="btn-primary btn-sm">
-              {current ? "Save team" : "Create team"}
+            <button type="submit" disabled={pending} className="btn-primary btn-sm disabled:opacity-60">
+              {pending ? (current ? "Saving…" : "Creating…") : current ? "Save team" : "Create team"}
             </button>
           </div>
         </form>

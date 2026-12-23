@@ -3,7 +3,7 @@ import { createSupabaseServerClient } from "../supabase/server";
 import { hoursFromStates, normaliseStates, normaliseWeeklyDefault } from "../availability";
 import { busyStatesForPlans, normaliseBlocks } from "../plans";
 import { assignedKey, reminderPlan } from "../notifications";
-import { assigneesOf } from "../types";
+import { assigneesOf, statusFromProgress } from "../types";
 import type {
   AppNotification,
   AvailabilityMap,
@@ -451,8 +451,17 @@ export class SupabaseStore implements DataStore {
     if (patch.description !== undefined) update.description = patch.description;
     if (patch.assigneeId !== undefined) update.assignee_id = patch.assigneeId;
     if (patch.estHours !== undefined) update.est_hours = patch.estHours;
-    if (patch.progress !== undefined) update.progress = patch.progress;
-    if (patch.status !== undefined) update.status = patch.status;
+    /*
+     * One rule, the same the database enforces in0013: status follows
+     * progress. When both arrive, progress wins; a status-only write is
+     * left for the trigger to derive (it can read the stored progress).
+     */
+    if (patch.progress !== undefined) {
+      update.progress = patch.progress;
+      update.status = statusFromProgress(patch.progress);
+    } else if (patch.status !== undefined) {
+      update.status = patch.status;
+    }
     if (patch.priority !== undefined) update.priority = patch.priority;
     if (patch.deadline !== undefined) update.deadline = patch.deadline;
     if (patch.startDate !== undefined) update.start_date = patch.startDate;
@@ -551,6 +560,22 @@ export class SupabaseStore implements DataStore {
         return { ...team, memberIds };
       }
       if (!/duplicate key|unique/i.test(error.message)) fail(error, "create team");
+      /*
+       * Something unique fired. If it is the *name* (the same request landing
+       * twice, or a rename that already took this name), the team exists —
+       * saying so is the whole fix: the old code treated every collision as a
+       * slug clash and retried as "web-2", which is how one click made two
+       * identical teams. Only a clash with a *different* name gets a suffix.
+       */
+      const { data: rows, error: readError } = await sb
+        .from("teams")
+        .select("id, name")
+        .eq("org_id", orgId);
+      if (readError) fail(readError, "create team");
+      const dup = (rows ?? []).find(
+        (r) => String((r as Row).name).trim().toLowerCase() === clean.toLowerCase(),
+      );
+      if (dup) throw new Error(`A team called “${clean}” already exists`);
       slug = `${base}-${attempt + 1}`;
     }
     throw new Error("Could not find a free name for that team — try a slightly different one");
@@ -566,6 +591,10 @@ export class SupabaseStore implements DataStore {
       .update({ name: clean })
       .eq("org_id", orgId)
       .eq("id", teamId);
+    /* The unique name index (0013) turns a rename-into-a-duplicate into this. */
+    if (error && /duplicate key|unique/i.test(error.message)) {
+      throw new Error(`A team called “${clean}” already exists`);
+    }
     fail(error, "rename team");
   }
 

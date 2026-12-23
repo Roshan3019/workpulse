@@ -3,7 +3,7 @@ import { cache } from "react";
 import { env } from "../env";
 import { noticeCopy } from "../notifications";
 import { getStore } from "./index";
-import type { Member, NotificationFeed, NotificationItem } from "../types";
+import type { Member, NotificationFeed, NotificationItem, Task } from "../types";
 
 /**
  * Request-scoped memoisation.
@@ -41,6 +41,18 @@ export const orgMembers = cache(async (orgId: string): Promise<Member[]> => {
 });
 
 /**
+ * Every task in the organisation, read once per request.
+ *
+ * The dashboard, the notification bell's copy and any page in the same
+ * request all need the list; without this each one paid its own two round
+ * trips (an all-tasks pass plus the per-user pass). Read-only and keyed by
+ * the org the caller already proved membership of — same rules as above.
+ */
+export const orgTasks = cache(async (orgId: string): Promise<Task[]> => {
+  return getStore().listTasks(orgId);
+});
+
+/**
  * The signed-in person's bell: create whatever reminders are due right now,
  * then read the inbox back with the copy attached.
  *
@@ -72,8 +84,9 @@ export async function notificationFeed(
   }
   if (!notices.length) return { items: [], unread: 0 };
 
-  /* Copy comes from the task and the actor — one query each, batched. */
-  const [tasks, members] = await Promise.all([store.listTasks(orgId), orgMembers(orgId)]);
+  /* Copy comes from the task and the actor — one query each, batched, and
+   * the task list is the same request-scoped read the page is using. */
+  const [tasks, members] = await Promise.all([orgTasks(orgId), orgMembers(orgId)]);
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const nameOf = (id: string | null) =>
     id ? (members.find((m) => m.userId === id)?.profile.fullName ?? null) : null;

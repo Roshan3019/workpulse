@@ -8,7 +8,15 @@ import { updateProgressAction } from "@/lib/actions/tasks";
 import { TaskPlanDialog } from "@/components/tasks/TaskPlanDialog";
 import { countdownLabel, dueDateOf, dueLabel, hourLabel } from "@/lib/dates";
 import { blockHours, minutesLabel, PLAN_FIRST_HOUR } from "@/lib/plans";
-import { STATUS_LABEL, type AvailabilityStates, type Task, type TaskPlan, type TaskStatus } from "@/lib/types";
+import {
+  STATUS_LABEL,
+  progressForStatus,
+  statusFromProgress,
+  type AvailabilityStates,
+  type Task,
+  type TaskPlan,
+  type TaskStatus,
+} from "@/lib/types";
 
 const STATUS_TONE = {
   pending: "grey",
@@ -155,9 +163,8 @@ export function MemberTaskCard({
             status={status}
             onProgressChange={(value) => {
               setProgress(value);
-              // Keep the status pill honest as the bar is dragged.
-              if (value === 100 && status !== "done") setStatus("done");
-              else if (value < 100 && status === "done") setStatus("in_progress");
+              // Keep the status pill honest as the bar is dragged (0 → pending!).
+              setStatus(statusFromProgress(value));
             }}
           />
         </div>
@@ -172,10 +179,15 @@ export function MemberTaskCard({
             disabled={pending}
             onChange={(event) => {
               const value = event.target.value as TaskStatus;
-              setStatus(value);
-              const nextProgress = value === "done" ? 100 : progress;
+              /*
+               * A status pick is a progress preset (progress wins everywhere):
+               * Done → 100, Pending → 0, In progress → the middle — so what
+               * the select says is exactly what gets stored.
+               */
+              const nextProgress = progressForStatus(value, progress);
               setProgress(nextProgress);
-              persist(nextProgress, value);
+              setStatus(statusFromProgress(nextProgress));
+              persist(nextProgress, statusFromProgress(nextProgress));
             }}
             className="w-full rounded-xl border border-line-2 bg-white px-3.5 py-3 text-sm font-semibold outline-none focus:border-brand"
           >

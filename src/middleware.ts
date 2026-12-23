@@ -36,21 +36,17 @@ export default async function proxy(request: NextRequest) {
   }
 
   /*
-   * Only the routes that actually read the session pay for resolving it.
+   * Only the routes that actually *read* the session pay for resolving it.
    *
-   * `auth.getUser()` is a network call to Supabase. Running it on the marketing
-   * page, the login form or a static asset's 404 adds ~50–150ms to a first
-   * visit and to every image request — for a result nobody reads.
+   * `auth.getUser()` validates the cookie against Supabase — free for a
+   * signed-out visitor (no cookie, no network), but one auth roundtrip for
+   * a signed-in one. The `user` result below is consumed in exactly one
+   * place: the /app and /onboarding gate. The marketing page, the login
+   * form, invite/join and the auth routes never look at it, so they don't
+   * run it; any cookie refresh they would have triggered simply happens on
+   * the next /app request, where the session is actually used.
    */
-  const needsSession =
-    pathname.startsWith("/app") ||
-    pathname.startsWith("/onboarding") ||
-    pathname.startsWith("/auth") ||
-    pathname.startsWith("/invite") ||
-    pathname.startsWith("/join") ||
-    pathname.startsWith("/login") ||
-    pathname.startsWith("/signup") ||
-    pathname === "/";
+  const needsSession = pathname.startsWith("/app") || pathname.startsWith("/onboarding");
   if (!needsSession) return NextResponse.next({ request });
 
   let response = NextResponse.next({ request });

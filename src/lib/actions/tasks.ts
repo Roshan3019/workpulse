@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getStore } from "../data";
 import { requireAdmin, requireSession } from "../session";
 import { memberProgressSchema, taskSchema, teamSchema } from "../validation";
-import { assigneesOf, isAdminRole, type Task } from "../types";
+import { assigneesOf, isAdminRole, progressForStatus, statusFromProgress, type Task } from "../types";
 import { resolveTaskTeam, STUDIO_WIDE } from "../task-teams";
 import { busyStatesForPlans, normaliseBlocks, validatePlanBlock } from "../plans";
 
@@ -104,6 +104,12 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
   }
   const teamChoice = resolveTaskTeam(teams, assigneeIds, derive ? null : chosen);
 
+  /*
+   * Progress decides status (0013 enforces the same rule in the database):
+   * "done" on the form implies 100%, and everything else is derived from the
+   * number — so a stale status select can never store a disagreement.
+   */
+  const progress = parsed.data.status === "done" ? 100 : parsed.data.progress;
   const patch = {
     title: parsed.data.title,
     client: parsed.data.client,
@@ -111,8 +117,8 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
     assigneeId: assigneeIds[0],
     assigneeIds,
     estHours: parsed.data.estHours,
-    progress: parsed.data.progress,
-    status: parsed.data.status,
+    progress,
+    status: statusFromProgress(progress),
     priority: parsed.data.priority,
     deadline: parsed.data.deadline ?? null,
     startDate: parsed.data.startDate ?? null,
@@ -186,9 +192,15 @@ export async function updateProgressAction(input: {
   if (!task) return { error: "Task not found" };
 
   try {
+    /*
+     * The client's status field is advisory: "done" implies 100%, and the
+     * stored status is derived from the number (0013 enforces it again), so
+     * a slider left at 40% can never be stored as pending or done.
+     */
+    const progress = parsed.data.status === "done" ? 100 : parsed.data.progress;
     await store.updateTask(session.organization.id, parsed.data.taskId, {
-      progress: parsed.data.status === "done" ? 100 : parsed.data.progress,
-      status: parsed.data.status,
+      progress,
+      status: statusFromProgress(progress),
     });
   } catch (error) {
     return { error: (error as Error).message };
@@ -202,9 +214,19 @@ export async function adminSetStatusAction(taskId: string, status: Task["status"
   const session = await requireAdmin();
   if (!isAdminRole(session.membership.role)) return { error: "Not allowed" };
   try {
-    await getStore().updateTask(session.organization.id, taskId, {
-      status,
-      ...(status === "done" ? { progress: 100 } : {}),
+    const store = getStore();
+    const tasks = await store.listTasks(session.organization.id);
+    const task = tasks.find((t) => t.id === taskId);
+    if (!task) return { error: "Task not found" };
+    /*
+     * Status follows progress, so a status pick has to land on a progress
+     * value that means it (see progressForStatus): Done → 100, Pending → 0,
+     * In progress → the middle, nudged off either end.
+     */
+    const progress = progressForStatus(status, task.progress);
+    await store.updateTask(session.organization.id, taskId, {
+      progress,
+      status: statusFromProgress(progress),
     });
   } catch (error) {
     return { error: (error as Error).message };
@@ -317,6 +339,19 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
   const memberIds = parsed.data.memberIds.filter((id) => allowed.has(id));
 
   const id = String(formData.get("id") ?? "");
+  /*
+   * One name per studio, checked before anything is written. The stores and
+   * the database (0013) enforce it again — this early check is what turns a
+   * double-click or a re-type into a readable message instead of a second
+   * team or a raw database error.
+   */
+  const existing = await store.listTeams(orgId);
+  const wanted = parsed.data.name.trim().toLowerCase();
+  const clash = existing.find(
+    (t) => t.name.trim().toLowerCase() === wanted && t.id !== id,
+  );
+  if (clash) return { error: `A team called “${clash.name}” already exists — edit that one instead.` };
+
   try {
     if (id) {
       await store.updateTeam(orgId, id, { name: parsed.data.name });

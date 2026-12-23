@@ -248,5 +248,30 @@ check("tasks page fetches the task list once", () => {
   return `${calls} query`;
 });
 
+check("dashboard's second and third waves run together", () => {
+  const src = read("src/app/app/page.tsx");
+  assert(!/= await store\.listTaskPlans\(/.test(src), "listTaskPlans still awaited on its own");
+  assert(!/= await store\.getAvailabilityStates\(/.test(src), "availability still awaited on its own");
+  const waves = (src.match(/await Promise\.all\(/g) || []).length;
+  assert(waves <= 2, `dashboard has ${waves} sequential waves; expected the first plus one merged wave`);
+  return `${waves} waves`;
+});
+
+check("the bell shares the request-cached task list", () => {
+  const src = read("src/lib/data/request-cache.ts");
+  const direct = (src.match(/\.listTasks\(/g) || []).length;
+  assert(direct === 1, `request-cache calls .listTasks() ${direct} times; only orgTasks should`);
+  assert(/orgTasks\(orgId\)/.test(src), "notificationFeed does not use orgTasks()");
+  return "1 read per request";
+});
+
+check("task filtering navigates without a document reload", () => {
+  const page = read("src/app/app/tasks/page.tsx");
+  assert(!/<form method="get"/.test(page), "the filter bar is still a full-page GET form");
+  const filters = read("src/components/tasks/TaskFilters.tsx");
+  assert(/router\.replace\(/.test(filters), "TaskFilters does not router.replace()");
+  return "client-side";
+});
+
 console.log(`\n=== ${passed} passed, ${failed} failed ===\n`);
 process.exit(failed ? 1 : 0);

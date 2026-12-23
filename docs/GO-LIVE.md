@@ -250,6 +250,16 @@ idempotent — run it in **SQL Editor → New query** like the others. Without i
 the app still loads: every notification query answers as an empty inbox, so
 the bell just shows no unread items instead of failing a page.
 
+Migration **`0013_progress_status_and_team_names.sql`** makes the two client
+fixes database-enforced: a `BEFORE INSERT OR UPDATE` trigger on `tasks` derives
+`status` from `progress` (0 → pending, 1–99 → in progress, 100 → done), and a
+unique index `teams_org_name_unique (org_id, lower(trim(name)))` makes a
+duplicate team name impossible even if two submissions race. It is
+idempotent and non-destructive: no rows are deleted, and any old row whose
+status disagreed with its progress is corrected once, in place. Without it the
+application still keeps both rules on its own (the actions and stores derive
+the same values), but a raw SQL or PostgREST write could bypass them.
+
 ---
 
 ## Step 9 — Smoke test (2 minutes)
