@@ -316,3 +316,81 @@ export function validatePlanBlock(block: {
 /** Convenience for sort order in lists. */
 export const byStart = (a: TaskPlan, b: TaskPlan) =>
   a.date.localeCompare(b.date) || a.startHour - b.startHour;
+
+/* -------------------------------------------------------------------------- */
+/* Deadline restrictions — when this task may be planned                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The last hour (exclusive) work may end on the deadline day.
+ *
+ * A date-only deadline allows the whole day (24). A due time allows hours
+ * ending by that wall-clock moment: due 17:00 → `endHour ≤ 17` (4–5pm ends
+ * exactly at the deadline and is allowed; 5–6pm is not). Due times are
+ * compared as plain wall-clock, the same way the rest of the app reads
+ * `dueTime` — no timezone conversion, so the action, the dialog and the
+ * database trigger always agree.
+ *
+ * `null` means "no deadline" (everything allowed).
+ */
+export function deadlineEndHour(deadline: string | null, dueTime: string | null): number | null {
+  if (!deadline) return null;
+  if (!dueTime) return 24;
+  const m = /^(\d{1,2}):(\d{2})$/.exec(dueTime.trim());
+  if (!m) return 24;
+  const minutes = Number(m[1]) * 60 + Number(m[2]);
+  return Math.floor(minutes / 60);
+}
+
+/**
+ * May `[startHour, endHour)` on `date` be planned for a task due
+ * `deadline` at `dueTime`? Dates are `YYYY-MM-DD`, compared lexically —
+ * valid for that format and free of timezone drift.
+ */
+export function withinDeadline(
+  date: string,
+  startHour: number,
+  endHour: number,
+  deadline: string | null,
+  dueTime: string | null,
+): boolean {
+  if (!deadline) return true;
+  if (date < deadline) return true;
+  if (date > deadline) return false;
+  return endHour <= (deadlineEndHour(deadline, dueTime) ?? 24);
+}
+
+/** True when the whole hour cell `[hour, hour+1)` falls after the deadline. */
+export function hourAfterDeadline(
+  date: string,
+  hour: number,
+  deadline: string | null,
+  dueTime: string | null,
+): boolean {
+  return !withinDeadline(date, hour, hour + 1, deadline, dueTime);
+}
+
+/**
+ * The first problem with saving these blocks against the task's deadline,
+ * or `null` when they are all allowed. Used by the server action (and the
+ * demo store) so an API caller cannot plan past a deadline the UI already
+ * refuses to paint.
+ */
+export function planDeadlineError(
+  date: string,
+  blocks: { startHour: number; endHour: number }[],
+  deadline: string | null,
+  dueTime: string | null,
+): string | null {
+  if (!deadline) return null;
+  for (const block of blocks) {
+    if (withinDeadline(date, block.startHour, block.endHour, deadline, dueTime)) continue;
+    if (date > deadline) {
+      return `That day is after this task's deadline (${deadline}) — plan those hours on an earlier day.`;
+    }
+    const until = deadlineEndHour(deadline, dueTime) ?? 24;
+    const label = until >= 24 ? "the end of the due day" : `${String(until).padStart(2, "0")}:00`;
+    return `Hours after ${label} on the due day are past this task's deadline.`;
+  }
+  return null;
+}

@@ -68,8 +68,17 @@
 }
 
 @layer components {
+  /*
+   * min-width: 0 is load-bearing: a card is often a grid/flex item, where the
+   * automatic minimum is the card's *min-content* — and one `truncate` line
+   * (nowrap) inside can be wider than a phone. Allowing the item to shrink
+   * past min-content lets the inner truncation do its job instead of the page
+   * scrolling sideways. Alone in a roomy container a card still sizes to its
+   * content; this only removes the floor.
+   */
   .card {
     @apply rounded-[12px] border border-line bg-white;
+    min-width: 0;
   }
 
   /* buttons: shared base, then variants. (Tailwind v4 can't @apply custom
@@ -143,7 +152,15 @@
   .track {
     @apply h-1.5 overflow-hidden rounded-full bg-[#eeeae3];
   }
+  /*
+   * Horizontal scroller. `position: relative` is load-bearing: absolutely
+   * positioned descendants (the grid's `sr-only` hour labels) would
+   * otherwise use the page as their containing block, escape this clip, and
+   * stretch the document to the grid's full width — a phantom horizontal
+   * scroll on phones. Relative, they are clipped here like everything else.
+   */
   .scroll-x {
+    position: relative;
     overflow-x: auto;
     scrollbar-width: thin;
   }
@@ -266,6 +283,26 @@
 }
 .cell[data-readonly="true"] {
   cursor: default;
+}
+/*
+ * Hours past the task's deadline (TaskPlanDialog): a bare cell is locked —
+ * hatched grey so the strip reads as "closed" rather than "empty", and
+ * `disabled` so it cannot be painted or focused. A cell that was planned
+ * *before* the deadline moved keeps its bar (it must stay clickable to be
+ * taken back out) with a red ring marking the problem.
+ */
+.cell[data-deadline="past"]:disabled {
+  background: #f1efeb;
+  background-image: repeating-linear-gradient(45deg, transparent 0 5px, rgba(15, 17, 26, 0.05) 5px 10px);
+  box-shadow: inset 0 0 0 1px #e6e1d9;
+  cursor: not-allowed;
+}
+.cell[data-deadline="past"]:disabled:hover {
+  background-color: #f1efeb;
+}
+.cell[data-deadline="past"][data-state="planned"] {
+  outline: 2px solid color-mix(in oklab, var(--color-bad) 75%, white);
+  outline-offset: -2px;
 }
 @media (max-width: 640px) {
   .cell {

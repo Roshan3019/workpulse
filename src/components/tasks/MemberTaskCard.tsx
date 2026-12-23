@@ -76,6 +76,7 @@ export function MemberTaskCard({
           title: task.title,
           estHours: Number(task.estHours),
           deadline: task.deadline,
+          dueTime: task.dueTime,
           startDate: task.startDate,
         }}
         plans={plans}

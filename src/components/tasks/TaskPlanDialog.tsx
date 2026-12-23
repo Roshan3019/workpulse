@@ -8,9 +8,11 @@ import { hourLabel } from "@/lib/dates";
 import {
   PLAN_HOURS,
   blockHours,
+  hourAfterDeadline,
   minutesLabel,
   normaliseBlocks,
   removeHourFromBlocks,
+  withinDeadline,
   type PlanDraft,
 } from "@/lib/plans";
 import type { AvailabilityStates, TaskPlan } from "@/lib/types";
@@ -19,14 +21,18 @@ import type { AvailabilityStates, TaskPlan } from "@/lib/types";
  * "Plan my hours" — the member paints the hours they'll work on one task.
  *
  * Interaction is the same one the availability calendar already taught them:
- * press a cell and drag across a run of hours. The difference is what a drag
- * *means* here: a drag is one block, so 2pm→6pm becomes a single 4-hour bar
- * rather than four decisions, and anything the member already planned that
- * touches it merges instead of sitting next to it with a seam.
+ * press a cell and drag across a run of hours. What a drag *does* to each
+ * cell is a toggle — the client's rule: crossing a bare hour selects it,
+ * crossing an already-planned hour takes it back out, and one gesture can do
+ * both on its way across the strip. Each hour flips at most once per drag
+ * (the visited set), so a wobble or a double pass never double-updates a
+ * slot. A press-and-release on a planned hour still removes just that hour.
  *
- * And the reverse, which the client asked for after trying to un-pick hours:
- * a plain click on a planned hour takes *that hour* out. Without it the only
- * way back was "Clear this day", which threw away the whole day's work.
+ * Deadline law: hours after the task's deadline can't be painted at all —
+ * the cells are disabled and hatched, the day list stops at the deadline,
+ * and a plan written *before* the admin moved the deadline stays visible
+ * (and removable) but blocks saving until it is taken out. The same rule is
+ * enforced by the server action and, on Supabase, by the 0014 trigger.
  *
  * The small overlap note exists because planning hours marks that time busy:
  * if a block lands on hours they had marked free, they can see that it replaced
@@ -51,7 +57,15 @@ export function TaskPlanDialog({
   open,
   onClose,
 }: {
-  task: { id: string; title: string; estHours: number; deadline: string | null; startDate: string | null };
+  task: {
+    id: string;
+    title: string;
+    estHours: number;
+    deadline: string | null;
+    /** Wall-clock due time on the deadline day ("17:00"); null = end of day. */
+    dueTime: string | null;
+    startDate: string | null;
+  };
   /** This member's plans for this task, every day. */
   plans: TaskPlan[];
   /** Their availability states for the same window, to warn about free hours. */
@@ -119,58 +133,34 @@ export function TaskPlanDialog({
   }, [open, onClose]);
 
   const dragging = useRef(false);
-  const painted = useRef<Set<string>>(new Set());
   /**
    * What the current press started on, so `pointerup` can tell a *click*
-   * (press and release on the same hour → deselect it) from a drag (which is
-   * resizing and must not delete anything under the finger).
+   * (press and release on the same hour → deselect it) from a drag (which
+   * has already toggled every hour it crossed).
    */
   const press = useRef<{ hour: number; inside: PlanDraft | null; moved: boolean } | null>(null);
-
-  /** Every hour any block covers, for a quick "is this painted" test. */
-  const covered = useMemo(() => {
-    const set = new Set<number>();
-    for (const b of blocks) for (const h of blockHours(b)) set.add(h);
-    return set;
-  }, [blocks]);
+  /** Every hour this gesture has already decided about — one toggle per cell per drag. */
+  const visited = useRef<Set<number>>(new Set());
 
   /**
-   * One drag = one block. The anchor is remembered so dragging backwards works,
-   * and the painted set stops a wobble from adding a second hour twice.
+   * One cell, one decision: a bare hour becomes planned, a planned hour
+   * comes back out — the same rule a click (Enter) applies, so a drag can
+   * both select and deselect on its way across the strip. Hours past the
+   * deadline only ever *lose* time: never painted, always removable, so a
+   * plan made before the admin moved the deadline can be taken back out.
    */
-  const anchor = useRef<number | null>(null);
-
-  function paintTo(hour: number) {
-    if (anchor.current === null) return;
-    const start = Math.min(anchor.current, hour);
-    const end = Math.max(anchor.current, hour) + 1;
-    const key = `${start}:${end}`;
-    if (painted.current.has(key)) return;
-    painted.current.add(key);
-
+  function toggleHour(hour: number) {
     setBlocks((prev) => {
-      /*
-       * The run being dragged *replaces* whatever it crosses: dragging over an
-       * existing block and stopping halfway should shorten it, not add a
-       * second one on top. Anything left over on either side survives.
-       */
-      const survivors: PlanDraft[] = [];
-      for (const block of prev) {
-        if (block.endHour <= start || block.startHour >= end) {
-          survivors.push(block);
-          continue;
-        }
-        if (block.startHour < start) {
-          survivors.push({ ...block, endHour: start });
-        }
-        if (block.endHour > end) {
-          survivors.push({ ...block, startHour: end });
-        }
-      }
-      const total = survivors.reduce((sum, b) => sum + b.minutes, 0);
+      const inside = prev.find((b) => b.startHour <= hour && b.endHour > hour);
+      if (inside) return removeHourFromBlocks(prev, hour, date);
+      if (hourAfterDeadline(date, hour, task.deadline, task.dueTime)) return prev;
+      const total = prev.reduce((sum, b) => sum + b.minutes, 0);
       const estimate = Math.max(0, Math.round(Number(task.estHours || 0) * 60));
-      const minutes = Math.min((end - start) * 60, Math.max(0, estimate - total));
-      return normaliseBlocks([...survivors, { date, startHour: start, endHour: end, minutes }]);
+      const spare = Math.max(0, estimate - total);
+      return normaliseBlocks([
+        ...prev,
+        { date, startHour: hour, endHour: hour + 1, minutes: spare ? 60 : 0 },
+      ]);
     });
     setSaved(null);
     setError(null);
@@ -180,8 +170,7 @@ export function TaskPlanDialog({
     if (!open) return;
     const end = () => {
       dragging.current = false;
-      anchor.current = null;
-      painted.current.clear();
+      visited.current.clear();
     };
     const onMove = (event: PointerEvent) => {
       if (!dragging.current) return;
@@ -192,25 +181,20 @@ export function TaskPlanDialog({
       const hour = Number(cell.dataset.planHour);
       if (Number.isNaN(hour)) return;
       /* A wobble inside the pressed cell is not a drag — without this guard a
-         1px tremble over a planned hour would shrink the whole block to it. */
+         1px tremble would toggle the pressed hour on a tremble. */
       if (press.current && hour === press.current.hour && !press.current.moved) return;
       if (press.current && hour !== press.current.hour) press.current.moved = true;
-      paintTo(hour);
+      /* One decision per hour for the whole gesture: crossing back over a
+         cell must not flip it again — that is how a slot gets double-updated. */
+      if (visited.current.has(hour)) return;
+      visited.current.add(hour);
+      toggleHour(hour);
     };
     const onUp = () => {
-      const was = press.current;
+      /* Press-time and move-time already made every decision (`toggleHour`
+         at press, one toggle per entered hour). Nothing is deferred to
+         `pointerup` any more — a click is just a drag that never travelled. */
       end();
-      /*
-       * Press and release on the same planned hour, without travelling: the
-       * member is taking that hour out — the click version of the Enter key.
-       * A drag (moved) and a click on an *unpainted* hour (inside === null,
-       * which painted one hour on the way down) are left alone.
-       */
-      if (was && !was.moved && was.inside) {
-        setBlocks((prev) => removeHourFromBlocks(prev, was.hour, date));
-        setSaved(null);
-        setError(null);
-      }
     };
     const onCancel = () => end(); // an aborted gesture deletes nothing
     window.addEventListener("pointermove", onMove, { passive: false });
@@ -233,55 +217,42 @@ export function TaskPlanDialog({
    */
   function onCellDown(hour: number, viaKeyboard = false) {
     if (pending) return;
+    const inside = blocks.find((b) => b.startHour <= hour && b.endHour > hour);
+    const pastDeadline = hourAfterDeadline(date, hour, task.deadline, task.dueTime);
+
     if (viaKeyboard) {
-      setBlocks((prev) => {
-        const inside = prev.find((b) => b.startHour <= hour && b.endHour > hour);
-        /* Enter on a planned hour takes that hour out; Enter on a bare hour
-           paints that hour. Arrow keys can then stretch it (see `nudge`). */
-        if (inside) return removeHourFromBlocks(prev, hour, date);
-        const booked = prev.reduce((sum, b) => sum + b.minutes, 0);
-        const estimate = Math.max(0, Math.round(Number(task.estHours || 0) * 60));
-        const spare = Math.max(0, estimate - booked);
-        return normaliseBlocks([
-          ...prev,
-          { date, startHour: hour, endHour: hour + 1, minutes: spare ? 60 : 0 },
-        ]);
-      });
-      setSaved(null);
-      setError(null);
+      /*
+       * Enter toggles: out if planned (even past a deadline — that is how a
+       * stale hour comes back out), in if bare — but never *into* a deadline.
+       * Arrow keys can then stretch the block (see `nudge`), which is clamped
+       * to the deadline as well.
+       */
+      if (inside || !pastDeadline) toggleHour(hour);
       return;
     }
+
     /*
-     * Pressing a cell inside an existing block starts a *resize* from that
-     * block's far edge, so a 4-hour bar survives the first touch and can be
-     * stretched or shortened. Pressing an unpainted cell paints a new hour —
-     * and does not wipe out the suggestion the dialog opened with.
+     * Pointer down: the pressed hour joins the gesture's visited set either
+     * way (it has had its decision — a press on a bare hour painted it, a
+     * press on a planned hour leaves it for the click-on-release rule), and
+     * the drag is armed so the pointer can keep toggling hours it enters.
+     * A press on a deadline-locked bare hour arms the drag too, but paints
+     * nothing: the drag may still take *planned* hours out as it crosses
+     * them, and simply skips every locked cell it enters.
      */
-    const inside = blocks.find((b) => b.startHour <= hour && b.endHour > hour);
-    painted.current.clear();
+    visited.current.clear();
+    visited.current.add(hour);
     dragging.current = true;
     press.current = { hour, inside: inside ?? null, moved: false };
-    if (inside) {
-      /*
-       * Resize from the far edge: pressing 2pm inside a 2–6 block and dragging
-       * to 4pm shortens it to 2–4, and dragging to 8pm stretches it. The block
-       * itself stays put — it is not cleared and re-painted under the finger.
-       */
-      anchor.current = hour === inside.startHour ? inside.startHour : hour;
-      if (hour === inside.startHour) {
-        // Pressing the very first hour starts a fresh block from there.
-        paintTo(hour);
-        return;
-      }
-      setBlocks((prev) => normaliseBlocks(prev.map((b) => (b === inside ? { ...b } : b))));
-      setSaved(null);
-      // No `paintTo` until the pointer actually moves to another hour, so a
-      // plain click inside a block never shrinks it to one hour.
-      painted.current.add(`${inside.startHour}:${inside.endHour}`);
-      return;
-    }
-    anchor.current = hour;
-    paintTo(hour);
+    /*
+     * One decision at press time, the same one a later `pointermove` would
+     * make: a planned hour comes out the moment the gesture touches it (a
+     * drag that *starts* on a selected hour must remove it — otherwise the
+     * starting cell survives the very gesture that cleared its neighbours),
+     * a bare hour goes in unless the deadline locks it, a locked bare hour
+     * is a no-op. `toggleHour` already implements all three.
+     */
+    toggleHour(hour);
   }
 
   /** Drag with the keyboard too: shift+arrow grows the last block. */
@@ -289,11 +260,14 @@ export function TaskPlanDialog({
     setBlocks((prev) => {
       const hit = prev.find((b) => b.startHour <= hour && b.endHour > hour);
       if (!hit) return prev;
-      const next = normaliseBlocks([
+      const nextEnd = Math.min(24, Math.max(hit.startHour + 1, hit.endHour + direction));
+      /* Never stretch past the task's deadline — a block that would land
+         after it is left exactly as it was. */
+      if (!withinDeadline(date, hit.startHour, nextEnd, task.deadline, task.dueTime)) return prev;
+      return normaliseBlocks([
         ...prev.filter((b) => b !== hit),
-        { ...hit, endHour: Math.min(24, Math.max(hit.startHour + 1, hit.endHour + direction)) },
+        { ...hit, endHour: nextEnd },
       ]);
-      return next;
     });
     setSaved(null);
   }
@@ -308,6 +282,23 @@ export function TaskPlanDialog({
     }
     return hit;
   }, [availability, date, blocks]);
+
+  /*
+   * Planned hours that now fall after the deadline — usually because the
+   * admin moved it. They stay visible (and clickable, so they can be taken
+   * back out) but hold the Save button until they are gone: the server
+   * would refuse the write anyway, and a button that always errors is worse
+   * than one that says why.
+   */
+  const overDeadline = useMemo(() => {
+    const hit: number[] = [];
+    for (const b of blocks) {
+      for (const h of blockHours(b)) {
+        if (hourAfterDeadline(date, h, task.deadline, task.dueTime)) hit.push(h);
+      }
+    }
+    return hit;
+  }, [date, blocks, task.deadline, task.dueTime]);
 
   function save() {
     startTransition(async () => {
@@ -366,6 +357,9 @@ export function TaskPlanDialog({
             <h2 className="mt-1 truncate text-[19px] font-semibold">{task.title}</h2>
             <p className="mt-1 text-[12.5px] text-muted">
               Drag across the hours you&apos;ll work on this — click a planned hour to take it out.
+              {/* Trailing space matters: JSX strips the newline before "They",
+                  which would otherwise read "locked.They". */}
+              {task.deadline ? " Hours after the deadline are locked. " : ""}
               They show on your admin&apos;s team view as one block with the task name.
             </p>
           </div>
@@ -388,7 +382,7 @@ export function TaskPlanDialog({
             className="w-full rounded-xl border border-line-2 bg-white px-3 py-2.5 text-[13.5px] font-semibold outline-none focus:border-brand"
           >
             {days.map((d) => (
-              <option key={d} value={d}>
+              <option key={d} value={d} disabled={Boolean(task.deadline && d > task.deadline)}>
                 {new Date(`${d}T00:00:00`).toLocaleDateString(undefined, {
                   weekday: "short",
                   month: "short",
@@ -420,6 +414,9 @@ export function TaskPlanDialog({
               const block = blocks.find((b) => b.startHour <= hour && b.endHour > hour);
               const first = block && block.startHour === hour;
               const last = block && block.endHour === hour + 1;
+              /* Past the deadline: a bare cell is locked (disabled, hatched);
+                 a planned one stays clickable so the hour can come back out. */
+              const past = hourAfterDeadline(date, hour, task.deadline, task.dueTime);
               return (
                 <button
                   key={hour}
@@ -427,6 +424,8 @@ export function TaskPlanDialog({
                   data-plan-hour={hour}
                   data-state={block ? "planned" : (availability[date]?.[hour] ?? "unassigned")}
                   data-plan={block ? (first && last ? "only" : first ? "first" : last ? "last" : "middle") : undefined}
+                  data-deadline={past ? "past" : undefined}
+                  disabled={Boolean(!block && past)}
                   onPointerDown={(event) => {
                     event.preventDefault();
                     onCellDown(hour);
@@ -440,15 +439,25 @@ export function TaskPlanDialog({
                     if (event.key === "ArrowLeft" && event.shiftKey) nudge(hour, -1);
                   }}
                   title={
-                    block
-                      ? `${task.title} · ${hourLabel(block.startHour)}–${hourLabel(block.endHour)}`
-                      : `${hourLabel(hour)} · ${availability[date]?.[hour] ?? "not filled in"}`
+                    past && !block
+                      ? `${hourLabel(hour)} · past this task's deadline`
+                      : block
+                        ? `${task.title} · ${hourLabel(block.startHour)}–${hourLabel(block.endHour)}${past ? " · past the deadline" : ""}`
+                        : `${hourLabel(hour)} · ${availability[date]?.[hour] ?? "not filled in"}`
                   }
                   className={`cell mx-0 my-0 flex min-w-0 items-center justify-center text-[10px] font-semibold ${
                     block ? "text-white" : "text-faint"
                   }`}
                   aria-pressed={Boolean(block)}
-                  aria-label={`${hourLabel(hour)}, ${block ? "planned for this task" : "not planned"}`}
+                  aria-label={`${hourLabel(hour)}, ${
+                    block
+                      ? past
+                        ? "planned, past the deadline — activate to remove"
+                        : "planned for this task"
+                      : past
+                        ? "past this task's deadline"
+                        : "not planned"
+                  }`}
                 >
                   {/*
                     A blocked hour prints no number — the bar's own name and the
@@ -471,7 +480,28 @@ export function TaskPlanDialog({
             <span className="flex items-center gap-1.5">
               <i className="inline-block h-2.5 w-2.5 rounded-[3px] bg-bad/55" aria-hidden="true" /> Busy
             </span>
+            {task.deadline ? (
+              <span className="flex items-center gap-1.5">
+                <i
+                  className="inline-block h-2.5 w-2.5 rounded-[3px] bg-[#f1efeb]"
+                  style={{
+                    backgroundImage:
+                      "repeating-linear-gradient(45deg, transparent 0 2px, rgba(15,17,26,.12) 2px 4px)",
+                  }}
+                  aria-hidden="true"
+                />{" "}
+                Past deadline
+              </span>
+            ) : null}
           </div>
+          {overDeadline.length ? (
+            <div className="mt-2">
+              <Alert tone="error">
+                {overDeadline.length} planned {overDeadline.length === 1 ? "hour sits" : "hours sit"} past this
+                task&apos;s deadline — take {overDeadline.length === 1 ? "it" : "them"} out to save.
+              </Alert>
+            </div>
+          ) : null}
           {overFree.length ? (
             <p className="mt-2 rounded-lg border border-brand-line bg-brand-soft px-3 py-2 text-[12px] font-medium text-brand-dark">
               Planning these hours marks them busy, so {overFree.length === 1 ? "one hour" : `${overFree.length} hours`} you
@@ -540,7 +570,11 @@ export function TaskPlanDialog({
           <button
             type="button"
             onClick={save}
-            disabled={pending || (!blocks.length && !initialPlans.some((p) => p.date === date))}
+            disabled={
+              pending ||
+              overDeadline.length > 0 ||
+              (!blocks.length && !initialPlans.some((p) => p.date === date))
+            }
             className="btn-primary btn-sm disabled:opacity-50"
           >
             {pending ? "Saving…" : "Save my hours"}
