@@ -56,7 +56,6 @@ export function WorkloadList({ members, tasks }: { members: Member[]; tasks: Tas
                       <b className="font-semibold text-ink-2">{row.assignedHours}h</b> assigned
                       {row.openTasks ? ` · ${row.openTasks} task${row.openTasks === 1 ? "" : "s"}` : ""}
                     </span>
-                    <span>{row.capacity}h/wk capacity</span>
                   </div>
                   <ProgressBar value={row.utilisation} tone={FILL_TONE[tone]} />
                 </div>

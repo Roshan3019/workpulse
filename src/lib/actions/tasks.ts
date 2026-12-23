@@ -6,7 +6,7 @@ import { requireAdmin, requireSession } from "../session";
 import { memberProgressSchema, taskSchema, teamSchema } from "../validation";
 import { assigneesOf, isAdminRole, progressForStatus, statusFromProgress, type Task } from "../types";
 import { resolveTaskTeam, STUDIO_WIDE } from "../task-teams";
-import { busyStatesForPlans, normaliseBlocks, validatePlanBlock } from "../plans";
+import { busyStatesForPlans, normaliseBlocks, planDeadlineError, validatePlanBlock } from "../plans";
 
 export type ActionResult = { error?: string; ok?: boolean; message?: string };
 
@@ -274,6 +274,14 @@ export async function saveTaskPlanAction(input: {
   const blocks = normaliseBlocks(
     input.blocks.map((b) => ({ ...b, date: input.date, minutes: Number(b.minutes) || 0 })),
   );
+
+  /*
+   * Deadline law (same helper the dialog paints with): hours after the task's
+   * deadline can't be planned — the UI refuses to paint them, and this stops
+   * an API caller (or a stale tab) from writing them anyway.
+   */
+  const deadlineProblem = planDeadlineError(input.date, blocks, task.deadline, task.dueTime);
+  if (deadlineProblem) return { error: deadlineProblem };
 
   try {
     await store.setTaskPlan(orgId, {

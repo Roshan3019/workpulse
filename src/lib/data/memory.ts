@@ -22,7 +22,7 @@ import type {
 } from "../types";
 import { hoursFromStates, normaliseWeeklyDefault, statesFromHours } from "../availability";
 import { assignedKey, reminderPlan } from "../notifications";
-import { busyStatesForPlans, normaliseBlocks } from "../plans";
+import { busyStatesForPlans, normaliseBlocks, planDeadlineError } from "../plans";
 import { PLANS, assigneesOf, progressForStatus, statusFromProgress } from "../types";
 import { seedMemory, type MemoryDatabase } from "./types";
 import type { DataStore, InviteLookup, PlanBlockInput, TaskFilters, TaskPlanFilters } from "./types";
@@ -533,6 +533,20 @@ export class MemoryStore implements DataStore {
     if (!assigneesOf(task).includes(input.userId)) {
       throw new Error("Only someone on the task can plan hours for it");
     }
+
+    /*
+     * The deadline law, enforced where the write happens (the server action
+     * checks it too, and on Supabase the 0014 trigger is the authority): no
+     * block may reach past the task's deadline. Clearing a day passes an
+     * empty list and is always allowed.
+     */
+    const deadlineProblem = planDeadlineError(
+      input.date,
+      input.blocks,
+      task.deadline,
+      task.dueTime,
+    );
+    if (deadlineProblem) throw new Error(deadlineProblem);
 
     /*
      * The rows being replaced, captured before the swap: the hours they claim
