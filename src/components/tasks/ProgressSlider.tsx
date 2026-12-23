@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { updateProgressAction } from "@/lib/actions/tasks";
-import type { TaskStatus } from "@/lib/types";
+import { statusFromProgress, type TaskStatus } from "@/lib/types";
 
 const STEPS = [0, 25, 50, 75, 100] as const;
 
@@ -46,7 +46,9 @@ export function ProgressSlider({
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
       setSaving(true);
-      const nextStatus: TaskStatus = next === 100 ? "done" : status === "done" ? "in_progress" : status;
+      /* Progress is the source of truth — derive the status the same way the
+         server and the database will (0 → pending, 1–99 → in progress, 100 → done). */
+      const nextStatus: TaskStatus = statusFromProgress(next);
       const result = await updateProgressAction({ taskId, progress: next, status: nextStatus });
       setSaving(false);
       if (!result.error) {

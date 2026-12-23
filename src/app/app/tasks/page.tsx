@@ -1,13 +1,13 @@
 import { redirect } from "next/navigation";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
+import { TaskFilters } from "@/components/tasks/TaskFilters";
 import { DeleteTaskButton } from "@/components/tasks/DeleteTaskButton";
 import { Avatar, Badge, EmptyState, ProgressBar } from "@/components/ui";
 import { getStore } from "@/lib/data";
-import { orgMembers } from "@/lib/data/request-cache";
+import { orgMembers, orgTasks } from "@/lib/data/request-cache";
 import { countdownLabel, dueDateOf, dueLabel } from "@/lib/dates";
 import { requireSession } from "@/lib/session";
 import { STATUS_LABEL, assigneesOf, isAdminRole, type Task, type TaskPriority } from "@/lib/types";
-import { displayName } from "@/lib/format";
 
 export const metadata = { title: "All tasks" };
 export const dynamic = "force-dynamic";
@@ -46,7 +46,7 @@ export default async function TasksPage({
    */
   const [members, allTasks, teams] = await Promise.all([
     orgMembers(orgId),
-    store.listTasks(orgId),
+    orgTasks(orgId), // the bell in the shell reads the same list this request
     store.listTeams(orgId),
   ]);
   const team = params.team && params.team !== "all" ? teams.find((t) => t.slug === params.team) ?? null : null;
@@ -176,50 +176,7 @@ export default async function TasksPage({
         <TaskDialog members={members} teams={teams} />
       </div>
 
-      <form method="get" className="card flex flex-wrap gap-2.5 p-3.5">
-        <label className="flex min-w-[220px] flex-1 items-center gap-2.5 rounded-full border border-line-2 bg-white px-4 py-2.5">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-faint">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
-          <input
-            name="q"
-            defaultValue={params.q ?? ""}
-            placeholder="Search task or client…"
-            className="w-full bg-transparent text-sm outline-none"
-            aria-label="Search tasks"
-          />
-        </label>
-        <select name="status" defaultValue={params.status ?? "all"} className="rounded-full border border-line-2 bg-white px-4 py-2.5 text-sm font-semibold text-ink-2 outline-none">
-          <option value="all">All statuses</option>
-          <option value="pending">Pending</option>
-          <option value="in_progress">In progress</option>
-          <option value="done">Done</option>
-        </select>
-        <select name="assignee" defaultValue={params.assignee ?? "all"} className="rounded-full border border-line-2 bg-white px-4 py-2.5 text-sm font-semibold text-ink-2 outline-none">
-          <option value="all">All freelancers</option>
-          {members
-            .filter((m) => m.role === "member")
-            .map((m) => (
-              <option key={m.userId} value={m.userId}>
-                {displayName(m.profile.fullName)}
-              </option>
-            ))}
-        </select>
-        {teams.length ? (
-          <select name="team" defaultValue={params.team ?? "all"} className="rounded-full border border-line-2 bg-white px-4 py-2.5 text-sm font-semibold text-ink-2 outline-none">
-            <option value="all">All teams</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.slug}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <button type="submit" className="btn-primary btn-sm px-5">
-          Filter
-        </button>
-      </form>
+      <TaskFilters key={JSON.stringify(params)} params={params} members={members} teams={teams} />
 
       {filtered.length === 0 ? (
         <div className="card">

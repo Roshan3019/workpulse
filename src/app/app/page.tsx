@@ -8,7 +8,7 @@ import { WorkloadList } from "@/components/dashboard/WorkloadList";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
 import { EmptyState, Section } from "@/components/ui";
 import { getStore } from "@/lib/data";
-import { orgMembers } from "@/lib/data/request-cache";
+import { orgMembers, orgTasks } from "@/lib/data/request-cache";
 import { countdownLabel, dueDateOf, dueLabel, nextDatesIn } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { assigneesOf, isAdminRole } from "@/lib/types";
@@ -36,7 +36,7 @@ export default async function DashboardPage({
   const orgId = session.organization.id;
   const [members, allTasks, tz, teams, joinRequests, params] = await Promise.all([
     orgMembers(orgId),
-    store.listTasks(orgId),
+    orgTasks(orgId),
     getUserTimeZone(),
     store.listTeams(orgId),
     store.listJoinRequests(orgId),
@@ -60,9 +60,15 @@ export default async function DashboardPage({
 
   const dates = nextDatesIn(7, tz);
   const memberIds = freelancers.map((m) => m.userId);
-  const [storedAvailability, weeklyDefaults] = await Promise.all([
+  /*
+   * Both waves below depend only on what the first wave returned, and not
+   * on each other — so they run together. Availability, templates and the
+   * week's planned blocks are three queries that used to be three waits.
+   */
+  const [storedAvailability, weeklyDefaults, rawPlans] = await Promise.all([
     store.getAvailabilityStates(orgId, memberIds, dates),
     store.listWeeklyDefaults(orgId, memberIds),
+    store.listTaskPlans(orgId, { userIds: memberIds, dates }),
   ]);
   /*
    * A day nobody has painted still means "my usual Tuesday". Folding the
@@ -76,7 +82,6 @@ export default async function DashboardPage({
    * grid can paint "Landing page" on a bar instead of asking who each task
    * belongs to, per cell.
    */
-  const rawPlans = await store.listTaskPlans(orgId, { userIds: memberIds, dates });
   const plannedBlocks: PlannedBlock[] = rawPlans
     .map((plan) => {
       const task = tasks.find((t) => t.id === plan.taskId);

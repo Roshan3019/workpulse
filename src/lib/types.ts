@@ -17,6 +17,30 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   done: "Done",
 };
 
+/*
+ * Progress is the single source of truth for status — the client's rule:
+ * 0% → Pending, 1–99% → In progress, 100% → Completed. The database trigger
+ * (0013) applies the same mapping to every write, so these helpers are what
+ * keeps the UI, the server actions and Postgres saying the same thing.
+ */
+export function statusFromProgress(progress: number): TaskStatus {
+  return progress >= 100 ? "done" : progress > 0 ? "in_progress" : "pending";
+}
+
+/**
+ * The progress value that makes a chosen status *true*, so a status pick is a
+ * preset rather than a contradiction: Done → 100, Pending → 0 (a reset, which
+ * is what "back to pending" has to mean when progress wins), In progress →
+ * keep the middle, or nudge off either end (0 would re-derive to pending,
+ * 100 to done).
+ */
+export function progressForStatus(status: TaskStatus, current: number): number {
+  if (status === "done") return 100;
+  if (status === "pending") return 0;
+  if (current > 0 && current < 100) return current;
+  return current >= 100 ? 99 : 1;
+}
+
 export interface Profile {
   id: string;
   email: string;

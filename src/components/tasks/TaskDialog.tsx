@@ -4,7 +4,7 @@ import { useActionState, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Modal, Alert } from "@/components/ui/Modal";
 import { saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
-import { assigneesOf, type Member, type Task, type Team } from "@/lib/types";
+import { assigneesOf, progressForStatus, statusFromProgress, type Member, type Task, type Team } from "@/lib/types";
 import { resolveTaskTeam, teamsForUser, STUDIO_WIDE } from "@/lib/task-teams";
 import { addDays, countdownLabel, todayISO, TIME_PRESETS } from "@/lib/dates";
 import { displayName } from "@/lib/format";
@@ -42,9 +42,13 @@ export function TaskDialog({
   }, initial);
 
   const [progress, setProgress] = useState(task?.progress ?? 0);
+  const [status, setStatus] = useState(task?.status ?? "pending");
   useEffect(() => {
-    if (open) setProgress(task?.progress ?? 0);
-  }, [open, task?.progress]);
+    if (open) {
+      setProgress(task?.progress ?? 0);
+      setStatus(task?.status ?? "pending");
+    }
+  }, [open, task?.progress, task?.status]);
 
   /*
    * Who is on this task, and which team it lands on.
@@ -418,7 +422,21 @@ export function TaskDialog({
             </div>
             <div className="field">
               <label htmlFor="status">Status</label>
-              <select id="status" name="status" defaultValue={task?.status ?? "pending"}>
+              {/*
+                Progress is the source of truth (0013 enforces it server-side),
+                so the pick is a *preset* on the slider: Done → 100, Pending → 0,
+                In progress → the middle. The two controls can never disagree.
+              */}
+              <select
+                id="status"
+                name="status"
+                value={status}
+                onChange={(e) => {
+                  const next = progressForStatus(e.target.value as typeof status, progress);
+                  setProgress(next);
+                  setStatus(statusFromProgress(next));
+                }}
+              >
                 <option value="pending">Pending</option>
                 <option value="in_progress">In progress</option>
                 <option value="done">Done</option>
@@ -438,7 +456,11 @@ export function TaskDialog({
               max={100}
               step={5}
               value={progress}
-              onChange={(e) => setProgress(Number(e.target.value))}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                setProgress(next);
+                setStatus(statusFromProgress(next));
+              }}
               style={{ ["--fill" as string]: `${progress}%` }}
               className="range"
             />

@@ -23,7 +23,7 @@ import type {
 import { hoursFromStates, normaliseWeeklyDefault, statesFromHours } from "../availability";
 import { assignedKey, reminderPlan } from "../notifications";
 import { busyStatesForPlans, normaliseBlocks } from "../plans";
-import { PLANS, assigneesOf } from "../types";
+import { PLANS, assigneesOf, progressForStatus, statusFromProgress } from "../types";
 import { seedMemory, type MemoryDatabase } from "./types";
 import type { DataStore, InviteLookup, PlanBlockInput, TaskFilters, TaskPlanFilters } from "./types";
 
@@ -185,7 +185,21 @@ export class MemoryStore implements DataStore {
   async updateTask(orgId: string, taskId: string, patch: Partial<Task>): Promise<void> {
     const t = db().tasks.find((x) => x.orgId === orgId && x.id === taskId);
     if (!t) throw new Error("Task not found");
-    Object.assign(t, patch);
+    /*
+     * One rule, the same the database enforces in0013: status is derived
+     * from progress. A status sent *without* progress is a preset (done →
+     * 100, pending → 0, in progress → the middle); when both arrive,
+     * progress wins. This is the demo store's equivalent of the trigger —
+     * no caller can store a disagreement.
+     */
+    let next = patch;
+    if (next.status !== undefined && next.progress === undefined) {
+      next = { ...next, progress: progressForStatus(next.status, t.progress) };
+    }
+    if (next.progress !== undefined) {
+      next = { ...next, status: statusFromProgress(next.progress) };
+    }
+    Object.assign(t, next);
   }
 
   async deleteTask(orgId: string, taskId: string): Promise<void> {
@@ -233,6 +247,15 @@ export class MemoryStore implements DataStore {
     const clean = name.trim();
     if (!clean) throw new Error("Give the team a name");
     const existing = db().teams.filter((t) => t.orgId === orgId);
+    /*
+     * One name per studio — a double submission used to sail past the slug
+     * loop and land as "Web" + "web-2". The check and the push below run in
+     * the same tick (no await between them), so two concurrent calls cannot
+     * both get here and both insert.
+     */
+    if (existing.some((t) => t.name.trim().toLowerCase() === clean.toLowerCase())) {
+      throw new Error(`A team called “${clean}” already exists`);
+    }
     const base = slugify(clean) || "team";
     let slug = base;
     let n = 1;
@@ -256,6 +279,10 @@ export class MemoryStore implements DataStore {
     if (patch.name !== undefined) {
       const clean = patch.name.trim();
       if (!clean) throw new Error("Give the team a name");
+      const clash = db().teams.some(
+        (t) => t.orgId === orgId && t.id !== teamId && t.name.trim().toLowerCase() === clean.toLowerCase(),
+      );
+      if (clash) throw new Error(`A team called “${clean}” already exists`);
       team.name = clean;
     }
   }
