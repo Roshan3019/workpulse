@@ -7,6 +7,7 @@ import { nextDatesIn } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { isAdminRole } from "@/lib/types";
 import { countStates } from "@/lib/availability";
+import { loadFreeStates } from "@/lib/load-availability";
 
 export const metadata = { title: "My tasks" };
 export const dynamic = "force-dynamic";
@@ -29,7 +30,9 @@ export default async function MyTasksPage() {
 
   const dates = nextDatesIn(14, tz);
   const [availability, plans] = await Promise.all([
-    store.getAvailabilityStates(orgId, [session.membership.userId], dates),
+    // The shared read path: stored days win, unpainted days inherit the
+    // usual week — the same numbers the dashboard and team page report.
+    loadFreeStates(store, orgId, [session.membership.userId], dates),
     // Planning looks two weeks ahead; the cards ask for their own task's blocks.
     store.listTaskPlans(orgId, { userIds: [session.membership.userId], dates }),
   ]);

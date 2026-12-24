@@ -12,7 +12,8 @@ import { orgMembers, orgTasks } from "@/lib/data/request-cache";
 import { countdownLabel, dueDateOf, dueLabel, nextDatesIn } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { assigneesOf, isAdminRole } from "@/lib/types";
-import { foldWeeklyDefaults, hoursFromStates } from "@/lib/availability";
+import { hoursFromStates } from "@/lib/availability";
+import { loadFreeStates } from "@/lib/load-availability";
 import type { PlannedBlock } from "@/lib/types";
 
 export const metadata = { title: "Dashboard" };
@@ -61,21 +62,15 @@ export default async function DashboardPage({
   const dates = nextDatesIn(7, tz);
   const memberIds = freelancers.map((m) => m.userId);
   /*
-   * Both waves below depend only on what the first wave returned, and not
-   * on each other — so they run together. Availability, templates and the
-   * week's planned blocks are three queries that used to be three waits.
+   * Free hours go through `loadFreeStates` — the one read path every screen
+   * shares (stored days win, unpainted days inherit the usual week). The
+   * week's planned blocks are the other half of this wave; they depend only
+   * on what the first wave returned, so they run together.
    */
-  const [storedAvailability, weeklyDefaults, rawPlans] = await Promise.all([
-    store.getAvailabilityStates(orgId, memberIds, dates),
-    store.listWeeklyDefaults(orgId, memberIds),
+  const [availability, rawPlans] = await Promise.all([
+    loadFreeStates(store, orgId, memberIds, dates),
     store.listTaskPlans(orgId, { userIds: memberIds, dates }),
   ]);
-  /*
-   * A day nobody has painted still means "my usual Tuesday". Folding the
-   * templates in here is what stops the team view from reading as a grey wall
-   * while the members' own calendars look full.
-   */
-  const availability = foldWeeklyDefaults(weeklyDefaults, memberIds, dates, storedAvailability);
 
   /*
    * Planned blocks for the visible week, resolved against the tasks once so the
@@ -154,7 +149,7 @@ export default async function DashboardPage({
         ))}
       </div>
 
-      <WorkloadList members={freelancers} tasks={tasks} />
+      <WorkloadList members={freelancers} tasks={tasks} dates={dates} />
 
       <OverallSlots members={freelancers} availability={freeHours} dates={dates} />
 

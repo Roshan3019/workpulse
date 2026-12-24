@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache";
 import { env, DEMO_COOKIE, ORG_COOKIE } from "../env";
 import { createSupabaseServerClient } from "../supabase/server";
 import { memoryStore } from "../data";
-import { signInSchema, signUpSchema } from "../validation";
+import { emailSchema, passwordSchema, signInSchema, signUpSchema } from "../validation";
 import { getOrigin } from "../origin";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
@@ -107,6 +107,68 @@ export async function signUpWithPassword(
     redirect(next === "/app" ? "/onboarding" : next);
   }
   return { ok: true, message: "Check your inbox to confirm your email, then sign in." };
+}
+
+/**
+ * The demo workspace has no mail service, so the forgot-password form stays
+ * visible (the flow must look the same everywhere) and explains itself on
+ * submit instead of pretending an email went out.
+ */
+const DEMO_RESET_NOTICE =
+  "Password reset isn't available in the demo workspace — pick a user from the list to sign in.";
+
+/**
+ * "Forgot password" — emails Supabase's recovery link. The link returns to
+ * /login?mode=reset (both Supabase link styles get there: the PKCE code
+ * exchange follows `next`, the token-hash flow branches on `type`).
+ */
+export async function requestPasswordReset(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const parsed = emailSchema.safeParse(formData.get("email"));
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Enter a valid email address" };
+  }
+  if (env.demoMode) return { message: DEMO_RESET_NOTICE };
+
+  const origin = await siteOrigin();
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(parsed.data, {
+    redirectTo: `${origin}/auth/callback?next=${encodeURIComponent("/login?mode=reset")}`,
+  });
+  if (error) return { error: error.message };
+  return { ok: true, message: "Check your inbox for a link to reset your password." };
+}
+
+/** Finish a recovery link: set the new password on the signed-in session. */
+export async function setNewPassword(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const password = formData.get("password");
+  const confirm = formData.get("confirm");
+  if (typeof password !== "string" || password !== confirm) {
+    return { error: "Passwords don't match" };
+  }
+  const parsed = passwordSchema.safeParse(password);
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Choose a stronger password" };
+  }
+  if (env.demoMode) return { message: DEMO_RESET_NOTICE };
+
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.updateUser({ password: parsed.data });
+  if (error) {
+    // No session means the recovery link was never completed (or expired).
+    return {
+      error: /session/i.test(error.message)
+        ? "This reset link has expired — request a new one."
+        : error.message,
+    };
+  }
+  revalidatePath("/", "layout");
+  redirect("/app");
 }
 
 export async function signOut(): Promise<void> {

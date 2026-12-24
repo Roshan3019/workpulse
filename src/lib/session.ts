@@ -70,6 +70,13 @@ export const getAuthContext = cache(async (): Promise<AuthContext | null> => {
   }
 
   /* ----------------------------- live mode ----------------------------- */
+  /*
+   * No settings (a production build that never got them, being prerendered
+   * right now): there is no account service to ask. Treat the visitor as
+   * signed out so the public pages can export — any request that actually
+   * reaches the app is stopped by the proxy's configuration error first.
+   */
+  if (!env.hasSupabase) return null;
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },

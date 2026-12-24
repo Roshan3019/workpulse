@@ -91,7 +91,7 @@ export function describeDelivery(): {
         label: "Supabase + your SMTP",
         ready: true,
         detail:
-          "Invitations are sent through your Supabase project's mailer. That reaches any address once custom SMTP is configured (docs/EMAIL.md); until then Supabase only accepts your team's own addresses, and the result below quotes its exact refusal.",
+          "Invitations are sent through your workspace's mailer. That reaches any address once custom SMTP is configured; until then only your team's own addresses are accepted, and the result below quotes the exact refusal.",
       };
     default:
       return {
@@ -99,7 +99,7 @@ export function describeDelivery(): {
         label: "Copy link only",
         ready: false,
         detail:
-          "No email provider is configured, so invitations are not emailed. Copy the link and send it yourself, or set RESEND_API_KEY.",
+          "No email provider is configured, so invitations are not emailed. Copy the link and send it yourself.",
       };
   }
 }
@@ -227,7 +227,7 @@ async function viaBrevo(invite: InviteEmail, link: string): Promise<DeliveryOutc
 async function viaSupabase(invite: InviteEmail, link: string): Promise<DeliveryOutcome> {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY!;
   if (!env.supabaseUrl) {
-    return { status: "skipped", reason: "NEXT_PUBLIC_SUPABASE_URL is not set." };
+    return { status: "skipped", reason: "The workspace's mail service isn't configured." };
   }
   /*
    * `redirect_to` is what makes a Supabase-mailed invite actually join the
@@ -289,7 +289,7 @@ export async function sendInviteEmail(invite: InviteEmail): Promise<DeliveryOutc
     default:
       return {
         status: "skipped",
-        reason: "No email provider configured (set RESEND_API_KEY).",
+        reason: "No email provider is configured yet — copy the invite link instead.",
       };
   }
 }

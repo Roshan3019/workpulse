@@ -199,9 +199,6 @@ export default async function LandingPage() {
               </div>
             ))}
           </div>
-          <p className="mt-4 text-center text-[12.5px] text-faint">
-            Billing isn&apos;t wired yet in this build. Plans and seat limits are enforced; payments come next.
-          </p>
         </section>
       </main>
 

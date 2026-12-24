@@ -213,10 +213,7 @@ export function AppShell({
             <span className="rounded border border-brand-line bg-white/60 px-1.5 py-0.5 text-[10.5px] font-medium tracking-[.06em] uppercase">
               Demo
             </span>
-            <span>
-              Sample data in memory. Add your Supabase keys to{" "}
-              <code className="rounded bg-white/70 px-1">.env.local</code> to go live.
-            </span>
+            <span>Sample data for exploring the product — changes aren&apos;t permanent.</span>
           </div>
         ) : null}
 

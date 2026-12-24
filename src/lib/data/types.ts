@@ -19,7 +19,7 @@ import type {
   WeeklyDefault,
 } from "../types";
 import { nextDates, todayISO } from "../dates";
-import { statesFromHours } from "../availability";
+import { hoursFromStates, statesFromHours } from "../availability";
 
 /**
  * What an invite link needs to show before the visitor has an account:
@@ -218,12 +218,12 @@ const U = {
 export const DEMO_ORG_ID = "99999999-9999-4999-8999-999999999999";
 
 export const DEMO_USERS: (Profile & { role: OrgRole; capacity: number })[] = [
-  { id: U.owner, email: "patelroshu1218@gmail.com", fullName: "Roshan Patel", avatarUrl: null, role: "owner", capacity: 40 },
-  { id: U.admin, email: "info@cinegemstudio.in", fullName: "Cinegem Studio", avatarUrl: null, role: "admin", capacity: 40 },
+  { id: U.owner, email: "roshan.patel@demo.workpulse.io", fullName: "Roshan Patel", avatarUrl: null, role: "owner", capacity: 40 },
+  { id: U.admin, email: "cinegem.studio@demo.workpulse.io", fullName: "Cinegem Studio", avatarUrl: null, role: "admin", capacity: 40 },
   { id: U.testMember, email: "member1@demo.workpulse.io", fullName: "Test Member", avatarUrl: null, role: "member", capacity: 40 },
   { id: U.aarav, email: "aarav.shah@demo.workpulse.io", fullName: "Aarav Shah", avatarUrl: null, role: "member", capacity: 32 },
   { id: U.priya, email: "priya.mehta@demo.workpulse.io", fullName: "Priya Mehta", avatarUrl: null, role: "member", capacity: 24 },
-  { id: U.roshan2, email: "roshanpatel193052005@gmail.com", fullName: "Roshan Patel", avatarUrl: null, role: "member", capacity: 40 },
+  { id: U.roshan2, email: "roshan.patel2@demo.workpulse.io", fullName: "Roshan Patel", avatarUrl: null, role: "member", capacity: 40 },
   { id: U.neha, email: "neha.verma@demo.workpulse.io", fullName: "Neha Verma", avatarUrl: null, role: "member", capacity: 30 },
   { id: U.kabir, email: "kabir.rao@demo.workpulse.io", fullName: "Kabir Rao", avatarUrl: null, role: "member", capacity: 36 },
   /*
@@ -329,7 +329,7 @@ export function seedMemory(): MemoryDatabase {
   const tasks: Task[] = [
     { id: "t1", orgId: org.id, title: "Designing Website", client: "Qween", description: "Refer Bluestone Website — hero, pricing and case-study pages.", assigneeId: U.aarav, teamId: TEAM_WEB_ID, estHours: 12, progress: 55, status: "in_progress", priority: "high", deadline: d(2), startDate: d(0), dueTime: "10:00", createdAt: new Date().toISOString() },
     { id: "t2", orgId: org.id, title: "Brand Identity Refresh", client: "Bluestone", description: "Logo variants, type scale and a 12-page brand guide.", assigneeId: U.priya, teamId: TEAM_BRAND_ID, estHours: 9, progress: 30, status: "in_progress", priority: "medium", deadline: d(4), startDate: d(2), dueTime: "14:00", createdAt: new Date().toISOString() },
-    { id: "t3", orgId: org.id, title: "Landing Page Build", client: "Cinegem Studio", description: "Next.js marketing page with CMS-driven sections.", assigneeId: U.testMember, teamId: null, estHours: 16, progress: 10, status: "pending", priority: "high", deadline: d(6), startDate: d(4), dueTime: "16:00", createdAt: new Date().toISOString() },
+    { id: "t3", orgId: org.id, title: "Landing Page Build", client: "Cinegem Studio", description: "Next.js marketing page with CMS-driven sections.", assigneeId: U.testMember, teamId: null, estHours: 16, progress: 0, status: "pending", priority: "high", deadline: d(6), startDate: d(4), dueTime: "16:00", createdAt: new Date().toISOString() },
     { id: "t4", orgId: org.id, title: "Mobile App UI", client: "Qween", description: "Onboarding flow + dashboard screens for iOS and Android.", assigneeId: U.roshan2, teamId: TEAM_BRAND_ID, estHours: 20, progress: 65, status: "in_progress", priority: "high", deadline: d(3), startDate: d(1), dueTime: "17:30", createdAt: new Date().toISOString() },
     { id: "t5", orgId: org.id, title: "SEO Audit Report", client: "Northlight Films", description: "Technical audit with prioritised fixes and keyword gaps.", assigneeId: U.neha, teamId: TEAM_WEB_ID, estHours: 6, progress: 100, status: "done", priority: "low", deadline: d(-2), startDate: d(-2), dueTime: "10:00", createdAt: new Date().toISOString() },
     { id: "t6", orgId: org.id, title: "Product Photoshoot Retouch", client: "Bluestone", description: "42 product shots — background cleanup and colour match.", assigneeId: U.kabir, teamId: TEAM_BRAND_ID, estHours: 14, progress: 40, status: "in_progress", priority: "medium", deadline: d(5), startDate: d(3), dueTime: "18:00", createdAt: new Date().toISOString() },
@@ -357,12 +357,17 @@ export function seedMemory(): MemoryDatabase {
     dates.forEach((date, i) => {
       const hours = fn(i);
       if (!hours.length) return;
-      map[date] = hours;
       // Seed a few explicit "busy" hours so the demo shows all three states,
       // not just free/unassigned.
       const states = statesFromHours(hours);
       if (i % 2 === 0) for (let h = 18; h <= 20; h++) states[h] = "busy";
       tri[date] = states;
+      /*
+       * The legacy free-hours map mirrors the FINAL states — hours the
+       * tri-state calls busy must not read as free on any other screen.
+       */
+      const free = hoursFromStates(states);
+      if (free.length) map[date] = free;
     });
     availability[`${org.id}:${userId}`] = map;
     availabilityStates[`${org.id}:${userId}`] = tri;

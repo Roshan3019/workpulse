@@ -19,11 +19,13 @@ export const UTILISATION_TONE: Record<Utilisation, "green" | "indigo" | "amber" 
 
 export interface MemberWorkload {
   member: Member;
-  assignedHours: number;
+  /** Estimate × (1 − progress), summed over the tasks that count this window. */
+  remainingHours: number;
   capacity: number;
   /** 0..N — rounded integer percentage, may exceed 100 */
   utilisation: number;
   state: Utilisation;
+  /** How many of the window's tasks these hours came from. */
   openTasks: number;
 }
 
@@ -34,22 +36,42 @@ export function stateFor(utilisation: number): Utilisation {
   return "available";
 }
 
-/** Open (not-done) hours assigned to each member. */
-export function computeWorkload(members: Member[], tasks: Task[]): MemberWorkload[] {
+/**
+ * Workload for a visible window (the dashboard's 7-day week).
+ *
+ * "Relevant to the window" is deliberately narrow: a task counts when it is
+ * still open and its deadline falls on or before the window's end — that
+ * covers everything due inside the window *and* anything already overdue
+ * (which must be finished regardless of which week you're looking at).
+ * Open tasks with no deadline, and tasks due after the window, belong to
+ * some other week and don't inflate this one.
+ *
+ * The hours are what's left to do — estimate × (1 − progress) — not the
+ * original estimate. A half-done 12h task is 6h of workload, not 12h.
+ */
+export function computeWorkload(members: Member[], tasks: Task[], windowDates: string[]): MemberWorkload[] {
+  const windowEnd = windowDates[windowDates.length - 1] ?? "";
+  const relevant = tasks.filter(
+    (t) => t.status !== "done" && Boolean(t.deadline) && t.deadline! <= windowEnd,
+  );
   return members
     .map((member) => {
       /*
-       * A shared task counts against everyone on it. Splitting the estimate
-       * would be guesswork — the honest reading is "this person has these open
+       * A shared task counts against everyone on it. Splitting the hours
+       * would be guesswork — the honest reading is "this person has these
        * hours coming", whoever else is also on them.
        */
-      const open = tasks.filter((t) => assigneesOf(t).includes(member.userId) && t.status !== "done");
-      const assignedHours = open.reduce((sum, t) => sum + Number(t.estHours || 0), 0);
+      const open = relevant.filter((t) => assigneesOf(t).includes(member.userId));
+      const remainingHours = open.reduce((sum, t) => {
+        const estimate = Number(t.estHours || 0);
+        const progress = Math.min(100, Math.max(0, Number(t.progress || 0)));
+        return sum + estimate * (1 - progress / 100);
+      }, 0);
       const capacity = member.capacity || 40;
-      const utilisation = capacity > 0 ? Math.round((assignedHours / capacity) * 100) : 0;
+      const utilisation = capacity > 0 ? Math.round((remainingHours / capacity) * 100) : 0;
       return {
         member,
-        assignedHours: Math.round(assignedHours * 10) / 10,
+        remainingHours: Math.round(remainingHours * 10) / 10,
         capacity,
         utilisation,
         state: stateFor(utilisation),

@@ -77,10 +77,9 @@ export function InvitePanel({
   seatLimit: number;
   canInvite: boolean;
   /**
-   * Which transport invitations will use, decided on the server from env.
-   * Passed in rather than read in the browser because none of these variables
-   * are NEXT_PUBLIC — and because the panel must be able to say "not emailed"
-   * *before* an admin types an address and waits for nothing.
+   * Which transport invitations will use, decided on the server from private
+   * settings. Passed in rather than read in the browser, so the panel can say
+   * "not emailed" *before* an admin types an address and waits for nothing.
    */
   delivery: { mode: "resend" | "brevo" | "supabase" | "none"; label: string; ready: boolean; detail: string };
 }) {
@@ -294,10 +293,7 @@ export function PlanPanel({
       </div>
 
       {message ? <Alert tone={message.tone}>{message.text}</Alert> : null}
-      <p className="text-[12px] leading-relaxed text-faint">
-        Plans and seat limits are enforced server-side. Payments aren&apos;t wired yet; connect Stripe to make upgrades
-        self-serve (see docs/DEPLOYMENT.md).
-      </p>
+      <p className="text-[12px] leading-relaxed text-faint">Plans and seat limits are enforced immediately.</p>
     </div>
   );
 }

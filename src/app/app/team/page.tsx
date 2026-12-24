@@ -8,6 +8,7 @@ import { nextDatesIn } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { isAdminRole } from "@/lib/types";
 import { countStates } from "@/lib/availability";
+import { loadFreeStates } from "@/lib/load-availability";
 
 export const metadata = { title: "Team" };
 export const dynamic = "force-dynamic";
@@ -21,7 +22,8 @@ export default async function TeamPage() {
   const [members, tz] = await Promise.all([orgMembers(orgId), getUserTimeZone()]);
   const dates = nextDatesIn(7, tz);
   const memberIds = members.filter((m) => m.role === "member").map((m) => m.userId);
-  const availability = await store.getAvailabilityStates(orgId, memberIds, dates);
+  // Same read path as the dashboard and my-tasks — defaults folded in.
+  const availability = await loadFreeStates(store, orgId, memberIds, dates);
 
   const freeHours = Object.fromEntries(
     Object.entries(availability).map(([userId, map]) => [

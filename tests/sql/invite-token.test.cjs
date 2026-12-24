@@ -95,7 +95,7 @@ async function tryCreateInvite(db, email) {
   await asUser(a, ADMIN);
 
   let repro = null;
-  try { await tryCreateInvite(a, 'adaniuniversity1218@gmail.com'); }
+  try { await tryCreateInvite(a, 'new.invitee@example.test'); }
   catch (e) { repro = e.message; }
   check('reproduces the exact production error before the fix',
     !!repro && /gen_random_bytes\(integer\) does not exist/.test(repro), repro || 'no error raised');
@@ -110,13 +110,13 @@ async function tryCreateInvite(db, email) {
   await a.exec(NEW_0002);
   console.log('  [applied] 0002_fix_invite_token.sql');
 
-  const token = await tryCreateInvite(a, 'adaniuniversity1218@gmail.com');
+  const token = await tryCreateInvite(a, 'new.invitee@example.test');
   check('create_invite succeeds after the fix', typeof token === 'string' && token.length > 0, `token ${token}`);
   check('token is 64 lowercase hex chars (256-bit)', /^[0-9a-f]{64}$/.test(token || ''), token);
 
   const row = await a.query(`select email, role, token from public.invites where token = $1`, [token]);
   check('invite row stored with correct email/role',
-    row.rows[0]?.email === 'adaniuniversity1218@gmail.com' && row.rows[0]?.role === 'member',
+    row.rows[0]?.email === 'new.invitee@example.test' && row.rows[0]?.role === 'member',
     JSON.stringify(row.rows[0]));
 
   const audit = await a.query(`select action from public.audit_log where action = 'invite.created'`);

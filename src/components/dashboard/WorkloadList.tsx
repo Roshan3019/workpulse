@@ -10,13 +10,22 @@ const FILL_TONE = {
   red: "red",
 } as const;
 
-export function WorkloadList({ members, tasks }: { members: Member[]; tasks: Task[] }) {
-  const rows = computeWorkload(members, tasks);
+export function WorkloadList({
+  members,
+  tasks,
+  dates,
+}: {
+  members: Member[];
+  tasks: Task[];
+  /** The visible 7-day window — workload counts what's due (or overdue) in it. */
+  dates: string[];
+}) {
+  const rows = computeWorkload(members, tasks, dates);
 
   return (
     <Section
       title="Workload per freelancer"
-      subtitle="Open estimated hours vs weekly capacity"
+      subtitle="Remaining hours due this week vs weekly capacity"
       action={<Badge tone="grey">{members.length} freelancers</Badge>}
     >
       {rows.length === 0 ? (
@@ -53,7 +62,7 @@ export function WorkloadList({ members, tasks }: { members: Member[]; tasks: Tas
                 <div>
                   <div className="mb-1.5 flex justify-between text-[12px] text-muted">
                     <span>
-                      <b className="font-semibold text-ink-2">{row.assignedHours}h</b> assigned
+                      <b className="font-semibold text-ink-2">{row.remainingHours}h</b> remaining
                       {row.openTasks ? ` · ${row.openTasks} task${row.openTasks === 1 ? "" : "s"}` : ""}
                     </span>
                   </div>

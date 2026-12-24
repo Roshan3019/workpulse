@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test:sql": "node tests/sql/invite-token.test.cjs",
     "test:auth": "node tests/auth-flow.test.cjs",
-    "test": "npm run test:sql && npm run test:invite && npm run test:join && npm run test:assign && npm run test:dates && npm run test:format && npm run test:supabase && npm run test:perf && npm run test:auth && npm run test:tasks && npm run test:plans && npm run test:teams && npm run test:notify && npm run test:sync && npm run test:deadline",
+    "test": "npm run test:sql && npm run test:invite && npm run test:join && npm run test:assign && npm run test:dates && npm run test:format && npm run test:supabase && npm run test:perf && npm run test:auth && npm run test:tasks && npm run test:plans && npm run test:teams && npm run test:notify && npm run test:sync && npm run test:deadline && npm run test:env && npm run test:workload && npm run test:demo && npm run test:reset && npm run test:copy",
     "test:invite": "node tests/sql/invite-link.test.cjs",
     "test:dates": "node tests/dates.test.cjs",
     "test:perf": "node tests/perf.test.cjs",
@@ -22,7 +22,12 @@
     "test:format": "node tests/format.test.cjs",
     "test:notify": "node tests/notifications.test.cjs && node tests/sql/notifications.test.cjs",
     "test:sync": "node tests/progress-teams.test.cjs && node tests/sql/progress-status.test.cjs",
-    "test:deadline": "node tests/deadline.test.cjs && node tests/sql/deadline-plan.test.cjs"
+    "test:deadline": "node tests/deadline.test.cjs && node tests/sql/deadline-plan.test.cjs",
+    "test:env": "node tests/env-mode.test.cjs",
+    "test:workload": "node tests/workload.test.cjs",
+    "test:demo": "node tests/demo-data.test.cjs",
+    "test:reset": "node tests/reset.test.cjs",
+    "test:copy": "node tests/ui-copy.test.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
@@ -34,10 +39,13 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.16",
+    "@sparticuz/chromium": "^158.0.1",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.7",
     "@types/react-dom": "^19.0.3",
+    "playwright": "^1.66.1",
+    "puppeteer-core": "^26.3.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.3"
   }

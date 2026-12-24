@@ -101,7 +101,7 @@ export async function setPlanAction(plan: string): Promise<ActionResult> {
     // granting a paid plan.
     console.info(`[workpulse] upgrade requested org=${session.organization.id} plan=${target}`);
     return {
-      message: `Upgrade request for the ${PLANS[target].label} plan received. Billing isn't enabled in this build — connect Stripe to make upgrades self-serve.`,
+      message: `Upgrade to the ${PLANS[target].label} plan isn't available yet — your plan is unchanged.`,
     };
   }
 

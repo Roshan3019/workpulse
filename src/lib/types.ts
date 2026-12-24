@@ -329,7 +329,6 @@ export const PLANS: Record<
       "Everything in Free",
       "Overall time-slot heatmap",
       "Role management + invite links",
-      "Audit log",
     ],
   },
   business: {
@@ -341,8 +340,6 @@ export const PLANS: Record<
       "Up to 100 seats",
       "Everything in Pro",
       "Multiple admins",
-      "Priority support",
-      "Data export (CSV)",
     ],
   },
 };

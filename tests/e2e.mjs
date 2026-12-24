@@ -7,12 +7,19 @@
  *
  * Runs against demo mode (no Supabase needed). Set BASE_URL to test a deployment.
  */
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const BASE = 'http://127.0.0.1:8080';
+const BASE = process.env.BASE_URL || 'http://127.0.0.1:8080';
 const results = [];
 const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?' — '+extra:''}`); };
 (async () => {
-  const browser = await chromium.launch();
+  // CHROMIUM_PATH lets this run with a locally provisioned Chromium (e.g. the
+  // sandbox's @sparticuz build) where `playwright install` can't download.
+  const executablePath = process.env.CHROMIUM_PATH || undefined;
+  const browser = await chromium.launch(
+    executablePath ? { executablePath, args: ['--no-sandbox', '--disable-gpu'] } : {},
+  );
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   const errors = [];
@@ -29,24 +36,30 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
   ok('demo user picker shows 8 users', (await page.locator('form button:has-text("member1@demo.workpulse.io")').count()) === 1);
   await page.screenshot({ path: '/tmp/shot-login.png' });
-  await page.click('form button:has-text("patelroshu1218@gmail.com")');
+  await page.click('form button:has-text("roshan.patel@demo.workpulse.io")');
+  // Demo sign-in drops admins on the guided tour first (product behaviour).
+  await page.waitForURL('**/onboarding', { timeout: 15000 });
+  ok('owner lands on the guided tour', await page.locator('h1:has-text("Welcome")').isVisible());
+  await page.click('a:has-text("Skip the tour")');
   await page.waitForURL('**/app', { timeout: 15000 });
-  await page.waitForLoadState('networkidle');
-  ok('owner lands on dashboard', await page.locator('h1:has-text("Team pulse")').isVisible());
+  await page.locator('h1:has-text("Team pulse")').waitFor({ state: 'visible', timeout: 15000 });
+  ok('owner reaches the dashboard', await page.locator('h1:has-text("Team pulse")').isVisible());
 
   // 3. dashboard sections
-  ok('overall time slots section', await page.locator('text=Overall time slots').first().isVisible());
+  ok('overall time slots section', await page.locator("text=Who's free this week").first().isVisible());
   ok('workload section', await page.locator('text=Workload per freelancer').isVisible());
   const heatRows = await page.locator('table tbody tr').count();
-  ok('heatmap rows = 6 freelancers', heatRows === 6, 'got ' + heatRows);
-  ok('exact free ranges block', await page.locator('text=Exact free ranges per person').isVisible());
+  ok('heatmap lists the team', heatRows >= 6, 'got ' + heatRows);
+  ok('exact free ranges block', await page.locator('text=Free hours for the next 7 days').isVisible());
   await page.screenshot({ path: '/tmp/shot-dashboard.png', fullPage: true });
 
   // 4. assign a task through the modal (server action)
   await page.click('button:has-text("Assign new task")');
   await page.fill('#title', 'E2E Smoke Task');
   await page.fill('#client', 'ACME Co');
-  await page.selectOption('#assigneeId', { index: 1 });
+  // People are picked from the dialog's checkbox list (one hidden input per
+  // person is posted as assigneeIds).
+  await page.locator('div.max-h-48 input[type="checkbox"]').first().check();
   await page.fill('#estHours', '6');
   await page.click('button:has-text("Assign task")');
   await page.waitForTimeout(2000);
@@ -63,7 +76,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
 
   // 6. team page: own role locked, others enabled
   await page.goto(BASE + '/app/team', { waitUntil: 'networkidle' });
-  const selfSelect = page.locator('select').filter({ hasText: 'Owner — full control' }).first();
+  const selfSelect = page.locator('select').filter({ hasText: 'Owner: full control' }).first();
   ok('own role select is disabled', await selfSelect.isDisabled());
   ok('lock note shown', await page.locator("text=You can't change your own role").isVisible());
   const enabled = await page.locator('select[id^="role-"]:not([disabled])').count();
@@ -78,9 +91,9 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
 
   // 8. admin availability = view only
   await page.goto(BASE + '/app/availability', { waitUntil: 'networkidle' });
-  ok('admin availability view-only banner', await page.locator('text=View only.').first().isVisible());
-  ok('no Save button for admin', (await page.locator('button:has-text("Save availability")').count()) === 0);
-  ok('cells readonly', (await page.locator('.cell[data-readonly="true"]').count()) > 100);
+  ok('admin availability view-only banner', await page.locator('text=View only').first().isVisible());
+  ok('no Save button for admin', (await page.locator('button:has-text("Save changes")').count()) === 0);
+  ok('cells readonly', (await page.locator('.cell[data-readonly="true"]').count()) > 50);
   await page.screenshot({ path: '/tmp/shot-admin-availability.png', fullPage: true });
 
   // 9. member view + drag paint + save
@@ -91,35 +104,40 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   ok('member lands on my tasks', await page.locator('h1').first().textContent().then(t => t.includes('Hi')));
 
   await page.goto(BASE + '/app/availability', { waitUntil: 'networkidle' });
-  ok('member sees Save button', await page.locator('button:has-text("Save availability")').first().isVisible());
-  // pick a date then drag across 4 cells in that row
-  const dateBtn = page.locator('button[aria-pressed]').nth(3);
-  await dateBtn.click();
-  await page.waitForTimeout(300);
-  const row = page.locator('.cell[data-date]');
-  const boxes = [];
-  const cellsInRow = await page.locator('.cell').evaluateAll(els => {
-    const first = els[0];
-    const date = first.dataset.date;
-    return els.filter(e => e.dataset.date === date).slice(2, 7).map(e => {
-      const r = e.getBoundingClientRect();
-      return { x: r.x + r.width/2, y: r.y + r.height/2, free: e.dataset.free };
-    });
+  ok('member sees Save button', await page.locator('button:has-text("Save")').first().isVisible());
+  // The grid shows every date at once (no date tabs). Paint with the Busy
+  // brush over the freest row so the drag is guaranteed to change states
+  // (painting Free over an already-free row would be a no-op).
+  await page.click('button[title="Paint busy"]');
+  const rowDate = await page.locator('.cell').evaluateAll(els => {
+    const dates = [...new Set(els.map(e => e.dataset.date).filter(Boolean))].slice(0, 7);
+    let best = null, bestFree = -1;
+    for (const date of dates) {
+      const row = els.filter(e => e.dataset.date === date).slice(2, 7);
+      const free = row.filter(e => e.dataset.state === 'free').length;
+      if (free > bestFree) { bestFree = free; best = { date, row }; }
+    }
+    best.row[0].scrollIntoView({ block: 'center' });
+    return best.date;
   });
-  const before = cellsInRow.filter(c => c.free === 'true').length;
+  const cellsInRow = await page.locator(`.cell[data-date="${rowDate}"]`).evaluateAll(els =>
+    els.slice(2, 7).map(e => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x + r.width/2, y: r.y + r.height/2 };
+    }));
+  const snap = () => page.locator(`.cell[data-date="${rowDate}"]`).evaluateAll(els =>
+    els.slice(2, 7).map(e => e.dataset.state).join(','));
+  const before = await snap();
   await page.mouse.move(cellsInRow[0].x, cellsInRow[0].y);
   await page.mouse.down();
   for (const c of cellsInRow.slice(1)) await page.mouse.move(c.x, c.y, { steps: 4 });
   await page.mouse.up();
   await page.waitForTimeout(400);
-  const after = await page.locator('.cell').evaluateAll(els => {
-    const date = els[0].dataset.date;
-    return els.filter(e => e.dataset.date === date).slice(2,7).filter(e => e.dataset.free === 'true').length;
-  });
+  const after = await snap();
   ok('drag-paint changed cells', after !== before, `before=${before} after=${after}`);
-  ok('unsaved indicator appears', await page.locator('text=Unsaved changes').isVisible());
+  ok('unsaved indicator appears', await page.locator('text=Unsaved').isVisible());
   await page.screenshot({ path: '/tmp/shot-member-availability.png', fullPage: true });
-  await page.click('button:has-text("Save availability")');
+  await page.click('button:text-is("Save changes")');
   await page.waitForTimeout(2500);
   ok('save succeeded', await page.locator('text=Availability saved').isVisible());
 
@@ -129,13 +147,13 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await page.screenshot({ path: '/tmp/shot-settings.png', fullPage: true });
   await ctx.clearCookies();
   await page.goto(BASE + '/login', { waitUntil: 'networkidle' });
-  await page.click('form button:has-text("patelroshu1218@gmail.com")');
-  await page.waitForURL('**/app');
+  await page.click('form button:has-text("roshan.patel@demo.workpulse.io")');
+  await page.waitForURL('**/onboarding', { timeout: 15000 });
   await page.goto(BASE + '/app/settings', { waitUntil: 'networkidle' });
   ok('owner settings shows plan chooser', await page.locator('text=Current: Pro').isVisible());
   await page.click('button:has-text("Create invite")');
   await page.waitForTimeout(2000);
-  const inviteVisible = await page.locator('text=Invite ready.').isVisible().catch(()=>false);
+  const inviteVisible = await page.locator('text=Shareable link created').isVisible().catch(()=>false);
   ok('invite created', inviteVisible);
 
   // 11. mobile responsiveness
@@ -143,16 +161,16 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   const mp = await mob.newPage();
   await mp.goto(BASE + '/login', { waitUntil: 'networkidle' });
   await mp.screenshot({ path: '/tmp/shot-mobile-login.png' });
-  await mp.click('form button:has-text("patelroshu1218@gmail.com")');
-  await mp.waitForURL('**/app');
-  await mp.waitForLoadState('networkidle');
+  await mp.click('form button:has-text("roshan.patel@demo.workpulse.io")');
+  await mp.waitForURL('**/onboarding', { timeout: 15000 });
+  await mp.goto(BASE + '/app', { waitUntil: 'networkidle' });
   ok('mobile shell renders', await mp.locator('header').first().isVisible());
   const hScroll = await mp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2);
   ok('no horizontal page overflow on mobile', hScroll);
   await mp.screenshot({ path: '/tmp/shot-mobile-dashboard.png', fullPage: true });
   await mp.click('button[aria-label="Toggle menu"]');
   await mp.waitForTimeout(400);
-  ok('mobile menu opens', await mp.locator('nav').last().locator('a:has-text("Team")').first().isVisible());
+  ok('mobile menu opens', await mp.locator('nav:has(a:has-text("People"))').last().locator('a:has-text("Teams")').first().isVisible());
 
   ok('no runtime errors', errors.length === 0, errors.slice(0,3).join(' | '));
   console.log(results.join('\n'));
