@@ -130,8 +130,8 @@ function bodyHtml(invite: InviteEmail, link: string): string {
   /* Deliberately plain: one button, one fallback URL, no images. Inline styles
      only, because email clients strip everything else. */
   return `<!doctype html>
-<html><body style="margin:0;background:#faf9f6;padding:28px 16px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#2a2724">
-  <table role="presentation" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e6e1d9;border-radius:12px">
+<html><body style="margin:0;background:#f4f6f8;padding:28px 16px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#2a2724">
+  <table role="presentation" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e6eb;border-radius:12px">
     <tr><td style="padding:26px 26px 8px">
       <div style="font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#a8a29a">WorkPulse</div>
       <h1 style="margin:10px 0 0;font-size:20px;line-height:1.3;font-weight:600">Join ${escapeHtml(invite.orgName)}</h1>
@@ -140,12 +140,12 @@ function bodyHtml(invite: InviteEmail, link: string): string {
       </p>
     </td></tr>
     <tr><td style="padding:18px 26px 6px">
-      <a href="${link}" style="display:inline-block;background:#b4552d;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:8px">Accept invitation</a>
+      <a href="${link}" style="display:inline-block;background:#3a47d5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:8px">Accept invitation</a>
     </td></tr>
     <tr><td style="padding:14px 26px 26px">
       <p style="margin:0;font-size:12px;line-height:1.6;color:#8a847c">
         Or paste this into your browser:<br>
-        <span style="word-break:break-all;color:#96431f">${link}</span>
+        <span style="word-break:break-all;color:#2d38b8">${link}</span>
       </p>
       ${invite.expiresAt ? `<p style="margin:12px 0 0;font-size:12px;color:#8a847c">This link expires on ${new Date(invite.expiresAt).toDateString()}.</p>` : ""}
     </td></tr>

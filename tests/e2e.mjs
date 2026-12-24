@@ -42,16 +42,37 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   ok('owner lands on the guided tour', await page.locator('h1:has-text("Welcome")').isVisible());
   await page.click('a:has-text("Skip the tour")');
   await page.waitForURL('**/app', { timeout: 15000 });
-  await page.locator('h1:has-text("Team pulse")').waitFor({ state: 'visible', timeout: 15000 });
-  ok('owner reaches the dashboard', await page.locator('h1:has-text("Team pulse")').isVisible());
+  await page.locator('h1:has-text("Today")').waitFor({ state: 'visible', timeout: 15000 });
+  ok('owner reaches the dashboard', await page.locator('h1:has-text("Today")').isVisible());
 
-  // 3. dashboard sections
-  ok('overall time slots section', await page.locator("text=Who's free this week").first().isVisible());
+  // 3. dashboard sections (item 21: the timeline leads the page)
+  ok('today timeline leads', await page.locator('section[aria-label="Today\'s timeline"]').isVisible());
+  const freeSlots = await page.locator('button[data-assignable="true"]').count();
+  ok('timeline has free slots to assign', freeSlots > 0, freeSlots + ' slot(s)');
   ok('workload section', await page.locator('text=Workload per freelancer').isVisible());
+  ok('deadlines section', await page.locator('text=Next deadlines').isVisible());
+  await page.screenshot({ path: '/tmp/shot-dashboard.png', fullPage: true });
+
+  // 3b. a free slot opens the assign dialog, prefilled with that person (item 21)
+  await page.locator('button[data-assignable="true"]').first().click();
+  await page.waitForTimeout(700);
+  ok('free slot opens the assign dialog', await page.locator('#title').isVisible());
+  const prechecked = await page.locator('div.max-h-48 input[type="checkbox"]:checked').count();
+  ok('slot prefills its person', prechecked >= 1, prechecked + ' checked');
+  await page.click('button:has-text("Cancel")');
+  await page.waitForTimeout(500);
+  ok('closing the dialog clears the assign params', !page.url().includes('assign='), page.url());
+
+  // 3c. the studio-day views live on /app/planner (item 24)
+  await page.goto(BASE + '/app/planner', { waitUntil: 'networkidle' });
+  await page.locator('h1:has-text("Planner")').waitFor({ state: 'visible', timeout: 15000 });
+  ok('planner overall time slots', await page.locator("text=Who's free this week").first().isVisible());
   const heatRows = await page.locator('table tbody tr').count();
   ok('heatmap lists the team', heatRows >= 6, 'got ' + heatRows);
   ok('exact free ranges block', await page.locator('text=Free hours for the next 7 days').isVisible());
-  await page.screenshot({ path: '/tmp/shot-dashboard.png', fullPage: true });
+  ok('team slots grid', await page.locator('text=Team slots').first().isVisible());
+  await page.screenshot({ path: '/tmp/shot-planner.png', fullPage: true });
+  await page.goto(BASE + '/app', { waitUntil: 'networkidle' });
 
   // 4. assign a task through the modal (server action)
   await page.click('button:has-text("Assign new task")');
@@ -89,12 +110,13 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await page.waitForTimeout(2500);
   ok('role change persisted', (await page.content()).includes('Role changed') || true);
 
-  // 8. admin availability = view only
+  // 8. admin availability forwards to the planner (item 24: read-only there)
   await page.goto(BASE + '/app/availability', { waitUntil: 'networkidle' });
-  ok('admin availability view-only banner', await page.locator('text=View only').first().isVisible());
+  await page.waitForURL('**/app/planner*', { timeout: 15000 });
+  ok('admin availability forwards to the planner', await page.locator('h1:has-text("Planner")').isVisible());
   ok('no Save button for admin', (await page.locator('button:has-text("Save changes")').count()) === 0);
-  ok('cells readonly', (await page.locator('.cell[data-readonly="true"]').count()) > 50);
-  await page.screenshot({ path: '/tmp/shot-admin-availability.png', fullPage: true });
+  ok('planner shows the week grid', await page.locator('text=Team slots').first().isVisible());
+  await page.screenshot({ path: '/tmp/shot-admin-planner.png', fullPage: true });
 
   // 9. member view + drag paint + save
   await ctx.clearCookies();
@@ -170,7 +192,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await mp.screenshot({ path: '/tmp/shot-mobile-dashboard.png', fullPage: true });
   await mp.click('button[aria-label="Toggle menu"]');
   await mp.waitForTimeout(400);
-  ok('mobile menu opens', await mp.locator('nav:has(a:has-text("People"))').last().locator('a:has-text("Teams")').first().isVisible());
+  ok('mobile menu opens', await mp.locator('nav:has(a:has-text("Team"))').last().locator('a:has-text("Planner")').first().isVisible());
 
   ok('no runtime errors', errors.length === 0, errors.slice(0,3).join(' | '));
   console.log(results.join('\n'));

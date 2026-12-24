@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui";
 import { ProgressSlider } from "@/components/tasks/ProgressSlider";
+import { clientColor } from "@/lib/client-color";
 import { updateProgressAction } from "@/lib/actions/tasks";
 import { TaskPlanDialog } from "@/components/tasks/TaskPlanDialog";
 import { countdownLabel, dueDateOf, dueLabel, hourLabel } from "@/lib/dates";
@@ -74,6 +75,7 @@ export function MemberTaskCard({
         task={{
           id: task.id,
           title: task.title,
+          client: task.client,
           estHours: Number(task.estHours),
           deadline: task.deadline,
           dueTime: task.dueTime,
@@ -86,7 +88,13 @@ export function MemberTaskCard({
         onClose={() => setPlanOpen(false)}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-medium text-brand-dark">
+        <span
+          className="rounded-md px-1.5 py-0.5 text-[12px] font-semibold"
+          style={{
+            background: clientColor(task.client).soft,
+            color: clientColor(task.client).text,
+          }}
+        >
           {task.client || "No client"}
         </span>
         {task.deadline ? (

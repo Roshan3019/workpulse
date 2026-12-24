@@ -141,7 +141,7 @@ export function InvitePanel({
               name="email"
               type="email"
               placeholder="teammate@studio.com, or leave blank for a link"
-              className="h-10 w-full rounded-xl border border-[#dcd6cc] px-3.5 text-sm outline-none focus:border-brand"
+              className="h-10 w-full rounded-xl border border-[#d3d9e0] px-3.5 text-sm outline-none focus:border-brand"
             />
           </label>
           <label className="block">
@@ -184,7 +184,7 @@ export function InvitePanel({
       ) : null}
 
       {invites.length ? (
-        <div className="divide-y divide-[#efece6] rounded-xl border border-line">
+        <div className="divide-y divide-[#e7eaef] rounded-xl border border-line">
           {invites.map((invite) => (
             <div key={invite.id} className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-[13px]">
               <span className="font-semibold">{invite.email ?? "Shareable link"}</span>
@@ -418,7 +418,7 @@ export function JoinLinkPanel({
         dashboard. Nobody gets in on their own.
       </p>
 
-      <div className="flex items-center gap-2 rounded-lg border border-line bg-[#fbfaf8] px-2.5 py-2">
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-[#f7f8fa] px-2.5 py-2">
         <input
           readOnly
           value={url}

@@ -1,22 +1,22 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { OverallSlots } from "@/components/dashboard/OverallSlots";
-import { TeamSlotGrid } from "@/components/dashboard/TeamSlotGrid";
 import { TeamSwitcher } from "@/components/dashboard/TeamSwitcher";
 import { JoinRequestInbox } from "@/components/team/JoinRequestInbox";
 import { WorkloadList } from "@/components/dashboard/WorkloadList";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
+import { TodayTimeline } from "@/components/today/TodayTimeline";
 import { EmptyState, Section } from "@/components/ui";
+import { WORK_HOURS } from "@/lib/availability";
+import { loadFreeStates } from "@/lib/load-availability";
 import { getStore } from "@/lib/data";
 import { orgMembers, orgTasks } from "@/lib/data/request-cache";
-import { countdownLabel, dueDateOf, dueLabel, nextDatesIn } from "@/lib/dates";
+import { countdownLabel, dueDateOf, dueLabel, nextDatesIn, shortDate, weekdayOf } from "@/lib/dates";
+import { displayName } from "@/lib/format";
+import { buildTimeline } from "@/lib/timeline";
 import { getUserTimeZone, requireSession } from "@/lib/session";
-import { assigneesOf, isAdminRole } from "@/lib/types";
-import { hoursFromStates } from "@/lib/availability";
-import { loadFreeStates } from "@/lib/load-availability";
-import type { PlannedBlock } from "@/lib/types";
+import { assigneesOf, isAdminRole, type PlannedBlock } from "@/lib/types";
 
-export const metadata = { title: "Dashboard" };
+export const metadata = { title: "Today" };
 export const dynamic = "force-dynamic";
 
 const STATUS_TONE = {
@@ -28,7 +28,14 @@ const STATUS_TONE = {
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ team?: string; day?: string }>;
+  searchParams: Promise<{
+    team?: string;
+    /** ?assign=1 opens the dialog prefilled from a free slot (item 21). */
+    assign?: string;
+    member?: string;
+    date?: string;
+    hour?: string;
+  }>;
 }) {
   const session = await requireSession();
   if (!isAdminRole(session.membership.role)) redirect("/app/my-tasks");
@@ -55,47 +62,43 @@ export default async function DashboardPage({
   const freelancers = members.filter(
     (m) => m.role === "member" && (!selectedTeam || teamMembership.has(m.userId)),
   );
+  const memberIds = freelancers.map((m) => m.userId);
   const openTasks = tasks.filter((t) => t.status !== "done");
   const totalHours = openTasks.reduce((sum, t) => sum + Number(t.estHours), 0);
   const doneCount = tasks.filter((t) => t.status === "done").length;
 
   const dates = nextDatesIn(7, tz);
-  const memberIds = freelancers.map((m) => m.userId);
-  /*
-   * Free hours go through `loadFreeStates` — the one read path every screen
-   * shares (stored days win, unpainted days inherit the usual week). The
-   * week's planned blocks are the other half of this wave; they depend only
-   * on what the first wave returned, so they run together.
-   */
-  const [availability, rawPlans] = await Promise.all([
-    loadFreeStates(store, orgId, memberIds, dates),
-    store.listTaskPlans(orgId, { userIds: memberIds, dates }),
-  ]);
+  const today = dates[0]!;
 
-  /*
-   * Planned blocks for the visible week, resolved against the tasks once so the
-   * grid can paint "Landing page" on a bar instead of asking who each task
-   * belongs to, per cell.
-   */
-  const plannedBlocks: PlannedBlock[] = rawPlans
+  /* The timeline's raw material: today only — the timeline never shows a
+     day you can't act on, so nothing else needs today's availability. */
+  const [availability, todayPlans] = await Promise.all([
+    loadFreeStates(store, orgId, memberIds, [today]),
+    store.listTaskPlans(orgId, { userIds: memberIds, dates: [today] }),
+  ]);
+  // Enrich raw plans with their tasks — the same PlannedBlock shape every
+  // other view uses (titles, status, client colour).
+  const tasksById = new Map(allTasks.map((t) => [t.id, t]));
+  const timelineBlocks: PlannedBlock[] = todayPlans
     .map((plan) => {
-      const task = tasks.find((t) => t.id === plan.taskId);
+      const task = tasksById.get(plan.taskId);
       return task
-        ? { ...plan, taskTitle: task.title, taskStatus: task.status }
+        ? {
+            ...plan,
+            taskTitle: task.title,
+            taskStatus: task.status,
+            taskClient: task.client,
+          }
         : null;
     })
     .filter((plan): plan is PlannedBlock => Boolean(plan));
 
-  /* The team-slot view shows one day; ?day= picks it, anything off-list is today. */
-  const selectedDay = params.day && dates.includes(params.day) ? params.day : dates[0];
-
-  // Legacy hour map for the widgets that still think in "free hours".
-  const freeHours: Record<string, Record<string, number[]>> = Object.fromEntries(
-    Object.entries(availability).map(([userId, days]) => [
-      userId,
-      Object.fromEntries(Object.entries(days).map(([date, states]) => [date, hoursFromStates(states)])),
-    ]),
-  );
+  const timelineRows = buildTimeline({
+    members: freelancers.map((m) => ({ userId: m.userId, name: displayName(m.profile.fullName) })),
+    availability,
+    plans: timelineBlocks,
+    date: today,
+  });
 
   // Sorted by the real due moment (date + time), not just the date string.
   const upcoming = [...openTasks]
@@ -117,19 +120,36 @@ export default async function DashboardPage({
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="h1">{selectedTeam ? selectedTeam.name : "Team pulse, right now"}</h1>
+          <h1 className="h1">Today</h1>
           <p className="lede">
-            {selectedTeam
-              ? `People, hours and deadlines in ${selectedTeam.name}.`
-              : "Who's free, who's slammed, and what's due next."}
+            {`${weekdayOf(today)} ${shortDate(today).split(" ").slice(1).join(" ")} · who's free right now, hour by hour.`}
+            {selectedTeam ? ` Showing ${selectedTeam.name}.` : ""}
           </p>
         </div>
-        <TaskDialog members={members} teams={teams} />
+        <TaskDialog
+          key={
+            params.assign === "1" && params.member
+              ? `assign:${params.member}:${params.date ?? today}:${params.hour ?? ""}`
+              : "base"
+          }
+          members={members}
+          teams={teams}
+          prefill={
+            params.assign === "1" && params.member
+              ? { assigneeId: params.member, startDate: params.date ?? today }
+              : undefined
+          }
+          openOnMount={params.assign === "1" && Boolean(params.member)}
+        />
       </div>
 
       {teams.length ? (
         <TeamSwitcher teams={teams} active={selectedTeam?.slug ?? null} />
       ) : null}
+
+      {/* The day itself, first: rows of people, hours across, now-line down
+          the middle, and a free slot that assigns (item 21). */}
+      <TodayTimeline rows={timelineRows} date={today} hours={WORK_HOURS} team={selectedTeam?.slug ?? null} />
 
       {/* Only admins land on this page, so anyone waiting is theirs to approve. */}
       <JoinRequestInbox requests={joinRequests} />
@@ -151,22 +171,6 @@ export default async function DashboardPage({
 
       <WorkloadList members={freelancers} tasks={tasks} dates={dates} />
 
-      <OverallSlots members={freelancers} availability={freeHours} dates={dates} />
-
-      {/* One day, every teammate, hour by hour — the client's team-slot view. */}
-      <div id="team-slots" className="scroll-mt-24">
-        <TeamSlotGrid
-          members={freelancers}
-          availability={availability}
-          plans={plannedBlocks}
-          date={selectedDay}
-          dates={dates}
-          today={dates[0]}
-          current={selectedTeam?.slug ?? null}
-          title={selectedTeam ? `${selectedTeam.name} slots` : "Team slots"}
-        />
-      </div>
-
       <Section
         title="Next deadlines"
         subtitle="The five closest open tasks"
@@ -179,7 +183,7 @@ export default async function DashboardPage({
         {upcoming.length === 0 ? (
           <EmptyState title="Nothing due" hint="Assign a task and it will show up here." />
         ) : (
-          <ul className="divide-y divide-[#efece6]">
+          <ul className="divide-y divide-[#e7eaef]">
             {upcoming.map((task) => {
               /* Shared tasks list everyone on them, not just the lead. */
               const assigned = assigneesOf(task)

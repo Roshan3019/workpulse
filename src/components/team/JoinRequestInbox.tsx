@@ -65,7 +65,7 @@ export function JoinRequestInbox({ requests }: { requests: JoinRequest[] }) {
 
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-white">
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-[#fbfaf8] px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-[#f7f8fa] px-4 py-3">
         <h2 className="text-[13.5px] font-semibold text-ink">Waiting to join</h2>
         <span className="rounded-md bg-ink px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white">
           {requests.length}
@@ -106,7 +106,7 @@ export function JoinRequestInbox({ requests }: { requests: JoinRequest[] }) {
                   type="button"
                   onClick={() => decide(request.id, false)}
                   disabled={busy}
-                  className="h-8 rounded-md px-2.5 text-[12.5px] font-medium text-muted transition-colors hover:bg-[#f2efea] hover:text-ink disabled:opacity-50"
+                  className="h-8 rounded-md px-2.5 text-[12.5px] font-medium text-muted transition-colors hover:bg-[#eef1f4] hover:text-ink disabled:opacity-50"
                 >
                   Decline
                 </button>

@@ -156,7 +156,7 @@ export function NotificationsBell({
               <button
                 type="button"
                 onClick={readAll}
-                className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-[#f8f6f3] hover:text-ink"
+                className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-[#f5f6f9] hover:text-ink"
               >
                 Mark all read
               </button>

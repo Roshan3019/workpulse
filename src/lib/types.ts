@@ -227,6 +227,18 @@ export interface TaskPlan {
 export interface PlannedBlock extends TaskPlan {
   taskTitle: string;
   taskStatus: TaskStatus;
+  /** The block wears its client's colour (one colour per client). */
+  taskClient: string;
+}
+
+/** A member's "my week is right" acknowledgement (item 25) — one row per
+ *  person per week; re-confirming overwrites the timestamp. */
+export interface WeekConfirm {
+  orgId: string;
+  userId: string;
+  /** Monday of the confirmed week, YYYY-MM-DD. */
+  weekStart: string;
+  confirmedAt: string;
 }
 
 /* --------------------------------------------------------------------------

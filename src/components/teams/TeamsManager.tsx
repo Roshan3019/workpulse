@@ -194,7 +194,7 @@ export function TeamsManager({ teams, members }: { teams: Team[]; members: Membe
                 {freelancers.map((m) => (
                   <label
                     key={m.userId}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 transition-colors hover:bg-[#f8f6f3]"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-2 transition-colors hover:bg-[#f5f6f9]"
                   >
                     <input
                       type="checkbox"

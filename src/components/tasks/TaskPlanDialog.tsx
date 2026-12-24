@@ -16,6 +16,8 @@ import {
   type PlanDraft,
 } from "@/lib/plans";
 import type { AvailabilityStates, TaskPlan } from "@/lib/types";
+import { clientColor } from "@/lib/client-color";
+import type { CSSProperties } from "react";
 
 /*
  * "Plan my hours" — the member paints the hours they'll work on one task.
@@ -60,6 +62,8 @@ export function TaskPlanDialog({
   task: {
     id: string;
     title: string;
+    /** Drives the block's colour — one colour per client. */
+    client: string;
     estHours: number;
     deadline: string | null;
     /** Wall-clock due time on the deadline day ("17:00"); null = end of day. */
@@ -366,7 +370,7 @@ export function TaskPlanDialog({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-lg px-2 py-1 text-[13px] font-medium text-muted hover:bg-[#f8f6f3] hover:text-ink"
+            className="shrink-0 rounded-lg px-2 py-1 text-[13px] font-medium text-muted hover:bg-[#f5f6f9] hover:text-ink"
             aria-label="Close"
           >
             ✕
@@ -424,6 +428,7 @@ export function TaskPlanDialog({
                   data-plan-hour={hour}
                   data-state={block ? "planned" : (availability[date]?.[hour] ?? "unassigned")}
                   data-plan={block ? (first && last ? "only" : first ? "first" : last ? "last" : "middle") : undefined}
+                  style={{ "--task-color": clientColor(task.client).solid } as CSSProperties}
                   data-deadline={past ? "past" : undefined}
                   disabled={Boolean(!block && past)}
                   onPointerDown={(event) => {
@@ -471,7 +476,11 @@ export function TaskPlanDialog({
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted">
             <span className="flex items-center gap-1.5">
-              <i className="inline-block h-2.5 w-2.5 rounded-[3px]" style={{ background: "#8a4a2c" }} aria-hidden="true" />
+              <i
+                className="inline-block h-2.5 w-2.5 rounded-[3px]"
+                style={{ background: clientColor(task.client).solid }}
+                aria-hidden="true"
+              />
               Plan for this task
             </span>
             <span className="flex items-center gap-1.5">
@@ -483,7 +492,7 @@ export function TaskPlanDialog({
             {task.deadline ? (
               <span className="flex items-center gap-1.5">
                 <i
-                  className="inline-block h-2.5 w-2.5 rounded-[3px] bg-[#f1efeb]"
+                  className="inline-block h-2.5 w-2.5 rounded-[3px] bg-[#eef0f3]"
                   style={{
                     backgroundImage:
                       "repeating-linear-gradient(45deg, transparent 0 2px, rgba(15,17,26,.12) 2px 4px)",
@@ -549,7 +558,7 @@ export function TaskPlanDialog({
             ))}
           </ul>
         ) : (
-          <p className="mt-4 rounded-xl border border-dashed border-line-2 bg-[#fbfaf8] px-3 py-2.5 text-[12.5px] text-muted">
+          <p className="mt-4 rounded-xl border border-dashed border-line-2 bg-[#f7f8fa] px-3 py-2.5 text-[12.5px] text-muted">
             Nothing planned for this day yet — that is how it starts. Press an hour and drag to the
             last one you&apos;ll work; one straight block is easiest for your admin to read.
           </p>

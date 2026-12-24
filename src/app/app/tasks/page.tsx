@@ -3,6 +3,7 @@ import { TaskDialog } from "@/components/tasks/TaskDialog";
 import { TaskFilters } from "@/components/tasks/TaskFilters";
 import { DeleteTaskButton } from "@/components/tasks/DeleteTaskButton";
 import { Avatar, Badge, EmptyState, ProgressBar } from "@/components/ui";
+import { clientColor } from "@/lib/client-color";
 import { getStore } from "@/lib/data";
 import { orgMembers, orgTasks } from "@/lib/data/request-cache";
 import { countdownLabel, dueDateOf, dueLabel } from "@/lib/dates";
@@ -95,7 +96,15 @@ export default async function TasksPage({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={PRIORITY_TONE[task.priority]}>{task.priority}</Badge>
-            <span className="text-[12.5px] font-semibold text-muted">{task.client || "No client"}</span>
+            <span
+              className="rounded-md px-1.5 py-0.5 text-[12.5px] font-semibold"
+              style={{
+                background: clientColor(task.client).soft,
+                color: clientColor(task.client).text,
+              }}
+            >
+              {task.client || "No client"}
+            </span>
             {(() => {
               const owner = teams.find((t) => t.id === task.teamId);
               return owner ? (
@@ -190,7 +199,7 @@ export default async function TasksPage({
                 <h2 className="text-[11.5px] font-semibold tracking-[.07em] text-faint uppercase">
                   {section.name}
                 </h2>
-                <span className="rounded-full bg-[#f2efea] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">
+                <span className="rounded-full bg-[#eef1f4] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted">
                   {section.tasks.length}
                 </span>
                 <div className="h-px flex-1 bg-line" />

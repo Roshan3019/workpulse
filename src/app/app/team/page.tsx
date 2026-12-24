@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TeamGrid } from "@/components/team/TeamGrid";
+import { TeamsManager } from "@/components/teams/TeamsManager";
 import { Badge, EmptyState, Section } from "@/components/ui";
 import { getStore } from "@/lib/data";
 import { orgMembers } from "@/lib/data/request-cache";
-import { nextDatesIn } from "@/lib/dates";
+import { nextDatesIn, startOfWeek } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { isAdminRole } from "@/lib/types";
 import { countStates } from "@/lib/availability";
@@ -13,13 +14,30 @@ import { loadFreeStates } from "@/lib/load-availability";
 export const metadata = { title: "Team" };
 export const dynamic = "force-dynamic";
 
-export default async function TeamPage() {
+export default async function TeamPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await requireSession();
   if (!isAdminRole(session.membership.role)) redirect("/app/my-tasks");
+  const sp = await searchParams;
+  const tab = sp.tab === "teams" ? "teams" : "people";
 
   const store = getStore();
   const orgId = session.organization.id;
-  const [members, tz] = await Promise.all([orgMembers(orgId), getUserTimeZone()]);
+  const tz = await getUserTimeZone();
+  const weekStart = startOfWeek(tz);
+  const [members, teams, confirms] = await Promise.all([
+    orgMembers(orgId),
+    tab === "teams" ? store.listTeams(orgId) : Promise.resolve([]),
+    store.listWeekConfirms(orgId, weekStart),
+  ]);
+  // The badge counts freelancers who haven't said "my week is right" (item 25).
+  const confirmedIds = new Set(confirms.map((c) => c.userId));
+  const unconfirmed = members.filter(
+    (m) => m.role === "member" && !confirmedIds.has(m.userId),
+  ).length;
   const dates = nextDatesIn(7, tz);
   const memberIds = members.filter((m) => m.role === "member").map((m) => m.userId);
   // Same read path as the dashboard and my-tasks — defaults folded in.
@@ -38,7 +56,7 @@ export default async function TeamPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="h1">People</h1>
+          <h1 className="h1">Team</h1>
           <p className="lede">
             {members.length} {members.length === 1 ? "person" : "people"}, {adminCount} admin
             {adminCount === 1 ? "" : "s"}. Plan covers {session.organization.seatLimit} seats.
@@ -46,16 +64,47 @@ export default async function TeamPage() {
         </div>
         {/* Full width on a phone, side by side from sm up, so the pair never
             squeezes the title on a narrow screen. */}
-        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
-          <Link href="/app/teams" className="btn-outline">
-            Teams
-          </Link>
-          <Link href="/app/settings" className="btn-primary">
-            Invite people
-          </Link>
-        </div>
+        <Link href="/app/settings" className="btn-primary w-full sm:w-auto">
+          Invite people
+        </Link>
       </div>
 
+      {/* Two tabs, two links — native keyboard behaviour, no ARIA theatre. */}
+      <div className="flex gap-1 rounded-[10px] border border-line bg-white p-1">
+        <Link
+          href="/app/team"
+          aria-current={tab === "people" ? "page" : undefined}
+          className={`flex-1 rounded-[7px] px-3 py-2 text-center text-[13px] font-semibold transition-colors ${
+            tab === "people" ? "bg-[#eef1f4] text-ink" : "text-muted hover:text-ink-2"
+          }`}
+        >
+          People
+        </Link>
+        <Link
+          href="/app/team?tab=teams"
+          aria-current={tab === "teams" ? "page" : undefined}
+          className={`flex-1 rounded-[7px] px-3 py-2 text-center text-[13px] font-semibold transition-colors ${
+            tab === "teams" ? "bg-[#eef1f4] text-ink" : "text-muted hover:text-ink-2"
+          }`}
+        >
+          Teams
+        </Link>
+      </div>
+
+      {unconfirmed > 0 ? (
+        <p className="flex flex-wrap items-center gap-2 text-[13px] text-muted">
+          <Badge tone="amber">
+            {unconfirmed} not confirmed this week
+          </Badge>
+          <span>Freelancers who haven&apos;t confirmed their week yet.</span>
+        </p>
+      ) : null}
+
+      {tab === "teams" ? (
+        <div className="card p-5">
+          <TeamsManager teams={teams} members={members} />
+        </div>
+      ) : (
       <Section
         title="Roles & capacity"
         subtitle="Admins manage tasks, roles and invites. Members only see their own tasks and their availability calendar."
@@ -72,6 +121,8 @@ export default async function TeamPage() {
           />
         )}
       </Section>
+
+      )}
 
       {/* A quiet note, not a highlighted banner: it's reference material. */}
       <div className="rounded-[12px] border border-line bg-white px-4 py-3.5 text-[12.5px] leading-relaxed text-muted">

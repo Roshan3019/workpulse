@@ -29,6 +29,7 @@ const APP_ROUTES = [
   "/app",
   "/app/tasks",
   "/app/my-tasks",
+  "/app/planner",
   "/app/team",
   "/app/teams",
   "/app/availability",

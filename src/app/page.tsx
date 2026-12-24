@@ -126,7 +126,7 @@ export default async function LandingPage() {
                     className="flex-1 rounded-[4px] py-1.5 text-center text-[11px] font-medium tabular-nums"
                     style={{
                       background:
-                        h === 0 ? "#f2efea" : h <= 3 ? "#dfede4" : h <= 6 ? "#a9cdb8" : "#3f8f63",
+                        h === 0 ? "#eef1f4" : h <= 3 ? "#dfede4" : h <= 6 ? "#a9cdb8" : "#3f8f63",
                       color: h === 0 ? "#a09a90" : h <= 4 ? "#2f6b4a" : "#fff",
                     }}
                   >

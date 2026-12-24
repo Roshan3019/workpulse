@@ -17,6 +17,7 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
 import { nextDates, todayISO } from "../dates";
 import { hoursFromStates, statesFromHours } from "../availability";
@@ -127,6 +128,12 @@ export interface DataStore {
   requestToJoin(token: string, userId: string, note?: string | null): Promise<{ orgId: string; alreadyPending: boolean }>;
   /** Admin inbox. `pending` only, oldest first. */
   listJoinRequests(orgId: string): Promise<JoinRequest[]>;
+
+  // week confirmations (item 25) ------------------------------------------
+  /** Everyone's confirmation for one week — the unconfirmed badge's source. */
+  listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]>;
+  /** Confirm (or re-confirm — the timestamp overwrites; one row per person/week). */
+  upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm>;
   /** Approve: creates the membership as a member. Returns the userId admitted. */
   approveJoinRequest(orgId: string, requestId: string): Promise<void>;
   declineJoinRequest(orgId: string, requestId: string): Promise<void>;
@@ -262,6 +269,8 @@ export interface MemoryDatabase {
   invites: (Invite & { orgId: string })[];
   joinLinks: Record<string, JoinLink & { orgName: string }>;
   joinRequests: JoinRequest[];
+  /** Item 25: "Confirm my week" rows. */
+  weekConfirms: WeekConfirm[];
   /** key: `${orgId}:${userId}` */
   weeklyDefaults: Record<string, WeeklyDefault>;
   /** One entry per planned block; see `setTaskPlan` for the shape. */
@@ -445,6 +454,7 @@ export function seedMemory(): MemoryDatabase {
       },
     },
     joinRequests: [],
+    weekConfirms: [],
     demoUsers: DEMO_USERS,
   };
 }

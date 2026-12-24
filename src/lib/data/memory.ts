@@ -19,6 +19,7 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
 import { hoursFromStates, normaliseWeeklyDefault, statesFromHours } from "../availability";
 import { assignedKey, reminderPlan } from "../notifications";
@@ -426,6 +427,27 @@ export class MemoryStore implements DataStore {
     return db()
       .joinRequests.filter((r) => r.orgId === orgId && r.status === "pending")
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]> {
+    return db()
+      .weekConfirms.filter((c) => c.orgId === orgId && c.weekStart === weekStart)
+      .map((c) => ({ ...c }));
+  }
+
+  async upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm> {
+    const d = db();
+    const existing = d.weekConfirms.find(
+      (c) => c.orgId === orgId && c.userId === userId && c.weekStart === weekStart,
+    );
+    const confirmedAt = new Date().toISOString();
+    if (existing) {
+      existing.confirmedAt = confirmedAt;
+      return { ...existing };
+    }
+    const row: WeekConfirm = { orgId, userId, weekStart, confirmedAt };
+    d.weekConfirms.push(row);
+    return { ...row };
   }
 
   async approveJoinRequest(orgId: string, requestId: string): Promise<void> {

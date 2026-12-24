@@ -230,6 +230,22 @@ export function todayISOIn(tz?: string | null): string {
   }
 }
 
+/**
+ * Monday of the week containing `iso` (a local calendar date), as the same
+ * YYYY-MM-DD shape — weeks start Monday, everywhere in this product.
+ */
+export function mondayOf(iso: string): string {
+  const d = fromISODate(iso);
+  const dow = d.getDay(); // 0 Sun … 6 Sat
+  d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1));
+  return toISODate(d);
+}
+
+/** Monday of the *current* week as the user experiences it (item 25). */
+export function startOfWeek(tz?: string | null): string {
+  return mondayOf(todayISOIn(tz));
+}
+
 /** `nextDates`, anchored to the user's local today. */
 export function nextDatesIn(count: number, tz?: string | null): string[] {
   return nextDates(count, todayISOIn(tz));

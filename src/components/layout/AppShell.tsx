@@ -38,6 +38,12 @@ const ICONS: Record<string, ReactNode> = {
       <circle cx="19" cy="17" r="2" />
     </>
   ),
+  day: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
   availability: (
     <>
       <circle cx="12" cy="12" r="10" />
@@ -77,18 +83,24 @@ interface NavItem {
   adminOnly?: boolean;
 }
 
+/*
+ * The approved "studio day board" navigation (item 24). Admin: Today,
+ * Planner, Tasks, Team, My day, Settings. Freelancer: Your day, Availability,
+ * Settings. Teams lives on the Team page as a tab; the admin's read-only
+ * week is the Planner.
+ */
 const MEMBER_NAV: NavItem[] = [
-  { href: "/app/my-tasks", label: "My Tasks", icon: "tasks" },
+  { href: "/app/my-tasks", label: "Your day", icon: "day" },
   { href: "/app/availability", label: "Availability", icon: "availability" },
   { href: "/app/settings", label: "Settings", icon: "settings" },
 ];
 
 const ADMIN_NAV: NavItem[] = [
-  { href: "/app", label: "Dashboard", icon: "dashboard" },
-  { href: "/app/tasks", label: "All Tasks", icon: "tasks" },
-  { href: "/app/team", label: "People", icon: "team" },
-  { href: "/app/teams", label: "Teams", icon: "teams" },
-  { href: "/app/availability", label: "Availability", icon: "availability" },
+  { href: "/app", label: "Today", icon: "dashboard" },
+  { href: "/app/planner", label: "Planner", icon: "availability" },
+  { href: "/app/tasks", label: "Tasks", icon: "tasks" },
+  { href: "/app/team", label: "Team", icon: "team" },
+  { href: "/app/my-tasks", label: "My day", icon: "day" },
   { href: "/app/settings", label: "Settings", icon: "settings" },
 ];
 
@@ -121,7 +133,7 @@ export function AppShell({
           aria-current={isActive(item.href) ? "page" : undefined}
           className={`relative flex items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[13px] transition-colors duration-150 ${
             isActive(item.href)
-              ? "bg-[#f2efea] font-medium text-ink"
+              ? "bg-[#eef1f4] font-medium text-ink"
               : "font-normal text-muted hover:bg-[#faf8f5] hover:text-ink-2"
           }`}
         >
@@ -153,7 +165,7 @@ export function AppShell({
               {seatsUsed} of {session.organization.seatLimit} seats
             </span>
           </div>
-          <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#eeeae3]">
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#e9ecf1]">
             <div
               className="h-full rounded-full bg-brand"
               style={{ width: `${Math.min(100, (seatsUsed / session.organization.seatLimit) * 100)}%` }}
@@ -253,7 +265,7 @@ function UserRow({ session }: { session: Session }) {
           type="submit"
           title="Sign out"
           aria-label="Sign out"
-          className="grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#f2efea] hover:text-ink"
+          className="grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#eef1f4] hover:text-ink"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
