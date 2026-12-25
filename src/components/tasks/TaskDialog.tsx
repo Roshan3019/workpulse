@@ -1,13 +1,14 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Modal, Alert } from "@/components/ui/Modal";
-import { saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
+import { freeHoursBeforeDeadlineAction, saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
 import { assigneesOf, progressForStatus, statusFromProgress, type Member, type Task, type Team } from "@/lib/types";
 import { resolveTaskTeam, teamsForUser, STUDIO_WIDE } from "@/lib/task-teams";
-import { addDays, countdownLabel, todayISO, TIME_PRESETS } from "@/lib/dates";
+import { addDays, countdownLabel, shortDate, todayISO, TIME_PRESETS } from "@/lib/dates";
 import { displayName } from "@/lib/format";
+import { markChecklistStep } from "@/components/layout/FirstRunChecklist";
 
 const initial: ActionResult = {};
 
@@ -18,24 +19,57 @@ type Props = {
   triggerClassName?: string;
   triggerLabel?: string;
   variant?: "primary" | "icon";
+  /**
+   * Prefill for the timeline's "assign from a free slot" (item 21): the
+   * person and the day the slot belonged to. Paired with `openOnMount` and
+   * a remount-per-slot `key` from the page. (`prefill`, not `initial` —
+   * `initial` is this file's useActionState seed.)
+   */
+  prefill?: { assigneeId?: string; startDate?: string };
+  /** Open immediately — set when the dashboard was reached with ?assign=1. */
+  openOnMount?: boolean;
 };
 
-export function TaskDialog({
+function TaskDialogContent({
   members,
   teams = [],
   task,
   triggerClassName,
   triggerLabel,
   variant = "primary",
-}: Props) {
-  const [open, setOpen] = useState(false);
+  prefill,
+  openOnMount = false,
+  onReset,
+}: Props & { onReset: () => void }) {
+  const [open, setOpen] = useState(openOnMount);
   const router = useRouter();
   const editing = Boolean(task);
+
+  /*
+   * Closing after an assign-from-slot must also clear the ?assign=… params,
+   * or the next render would pop the dialog straight back open.
+   */
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  function close() {
+    setOpen(false);
+    if (openOnMount) {
+      const next = new URLSearchParams(searchParams);
+      for (const key of ["assign", "member", "date", "hour"]) next.delete(key);
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname);
+    }
+    // Remount the next time this dialog opens. useActionState and the
+    // uncontrolled inputs otherwise retain the previous successful result,
+    // including the disabled "Assigned ✓" button.
+    onReset();
+  }
 
   const [state, action, pending] = useActionState(async (_prev: ActionResult, formData: FormData) => {
     const result = await saveTaskAction(formData);
     if (result.ok) {
-      setOpen(false);
+      markChecklistStep("wp_task_assigned");
+      if (editing) close();
       router.refresh();
     }
     return result;
@@ -43,12 +77,14 @@ export function TaskDialog({
 
   const [progress, setProgress] = useState(task?.progress ?? 0);
   const [status, setStatus] = useState(task?.status ?? "pending");
+  const [estHours, setEstHours] = useState(task ? String(task.estHours) : "");
   useEffect(() => {
     if (open) {
       setProgress(task?.progress ?? 0);
       setStatus(task?.status ?? "pending");
+      setEstHours(task ? String(task.estHours) : "");
     }
-  }, [open, task?.progress, task?.status]);
+  }, [open, task?.progress, task?.status, task?.estHours]);
 
   /*
    * Who is on this task, and which team it lands on.
@@ -88,9 +124,11 @@ export function TaskDialog({
 
   useEffect(() => {
     if (!open) return;
-    setAssigneeIds(assigneesOf(task ?? { assigneeId: null }));
+    setAssigneeIds(
+      prefill?.assigneeId ? [prefill.assigneeId] : assigneesOf(task ?? { assigneeId: null }),
+    );
     setTeamChoice(task?.teamId ?? null);
-  }, [open, task]);
+  }, [open, task, prefill?.assigneeId]);
 
   function toggleAssignee(userId: string) {
     setAssigneeIds((prev) =>
@@ -100,16 +138,54 @@ export function TaskDialog({
   }
 
   // Live timing state so the dialog reflects what you pick, not a static default.
-  const [startDate, setStartDate] = useState(task?.startDate ?? todayISO());
-  const [dueDate, setDueDate] = useState(task?.deadline ?? todayISO());
+  const [startDate, setStartDate] = useState(prefill?.startDate ?? task?.startDate ?? todayISO());
+  const [dueDate, setDueDate] = useState(task ? task.deadline ?? "" : todayISO());
   const [dueTime, setDueTime] = useState(task?.dueTime ?? "18:00");
 
   useEffect(() => {
     if (!open) return;
-    setStartDate(task?.startDate ?? todayISO());
-    setDueDate(task?.deadline ?? todayISO());
+    setStartDate(prefill?.startDate ?? task?.startDate ?? todayISO());
+    setDueDate(task ? task.deadline ?? "" : todayISO());
     setDueTime(task?.dueTime ?? "18:00");
-  }, [open, task?.startDate, task?.deadline, task?.dueTime]);
+  }, [open, task?.startDate, task?.deadline, task?.dueTime, prefill?.startDate]);
+
+  const [freeLoading, setFreeLoading] = useState(false);
+  const [freeHours, setFreeHours] = useState<Record<string, number>>({});
+  const freeFrom = startDate && startDate > todayISO() ? startDate : todayISO();
+
+  useEffect(() => {
+    if (!open) return;
+    if (!dueDate || !assigneeIds.length) {
+      setFreeHours({});
+      setFreeLoading(false);
+      return;
+    }
+
+    const from = freeFrom;
+    if (from > dueDate) {
+      setFreeHours(Object.fromEntries(assigneeIds.map((id) => [id, 0])));
+      setFreeLoading(false);
+      return;
+    }
+
+    let active = true;
+    setFreeLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await freeHoursBeforeDeadlineAction(assigneeIds, from, dueDate);
+        if (!active) return;
+        setFreeHours(result.hours ?? {});
+      } catch {
+        if (active) setFreeHours({});
+      } finally {
+        if (active) setFreeLoading(false);
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, assigneeIds, dueDate, startDate]);
 
   /*
    * The preset chips highlight by *distance from today*, never by comparing
@@ -132,7 +208,7 @@ export function TaskDialog({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Edit task"
-          className={triggerClassName ?? "grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#f8f6f3] hover:text-ink"}
+          className={triggerClassName ?? "grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#f5f6f9] hover:text-ink"}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 20h9" />
@@ -150,7 +226,7 @@ export function TaskDialog({
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={editing ? "Edit task" : "Assign new task"}
         subtitle="Estimate, schedule and assign in one go. Workload bars update instantly."
         wide
@@ -208,9 +284,7 @@ export function TaskDialog({
             ) : null}
 
             <div className="max-h-48 overflow-y-auto rounded-lg border border-line p-1">
-              {members
-                .filter((m) => m.role === "member" || assigneeIds.includes(m.userId))
-                .map((m) => {
+              {members.map((m) => {
                   const checked = assigneeIds.includes(m.userId);
                   const name = displayName(m.profile.fullName);
                   const team = teamsForUser(teams, m.userId)[0];
@@ -218,7 +292,7 @@ export function TaskDialog({
                     <label
                       key={m.userId}
                       className={`flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors ${
-                        checked ? "bg-[#faf7f3]" : "hover:bg-[#f8f6f3]"
+                        checked ? "bg-[#faf7f3]" : "hover:bg-[#f5f6f9]"
                       }`}
                     >
                       <input
@@ -301,13 +375,14 @@ export function TaskDialog({
               min={0.25}
               step={0.25}
               required
-              defaultValue={task?.estHours ?? ""}
+              value={estHours}
+              onChange={(event) => setEstHours(event.target.value)}
               placeholder="5"
             />
           </div>
 
           {/* ---- timing: start → due, with a live countdown ---- */}
-          <div className="rounded-xl border border-line bg-[#fbfaf8] p-3.5">
+          <div className="rounded-xl border border-line bg-[#f7f8fa] p-3.5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <span className="label !mb-0">Timing</span>
               {timingSummary ? (
@@ -324,7 +399,7 @@ export function TaskDialog({
                   id="startDate"
                   name="startDate"
                   type="date"
-                  defaultValue={task?.startDate ?? startDate}
+                  value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
               </div>
@@ -335,7 +410,7 @@ export function TaskDialog({
                   name="deadline"
                   type="date"
                   min="2000-01-01"
-                  defaultValue={task?.deadline ?? dueDate}
+                  value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
                 />
               </div>
@@ -345,7 +420,7 @@ export function TaskDialog({
                   id="dueTime"
                   name="dueTime"
                   type="time"
-                  defaultValue={task?.dueTime ?? "18:00"}
+                  value={dueTime}
                   onChange={(e) => setDueTime(e.target.value)}
                 />
               </div>
@@ -376,7 +451,7 @@ export function TaskDialog({
                       className={`chip h-8 rounded-[8px] border px-2.5 text-[12px] font-medium transition ${
                         active
                           ? "border-brand bg-brand text-white"
-                          : "border-line-2 bg-white text-muted hover:border-[#c9c2b6] hover:text-ink"
+                          : "border-line-2 bg-white text-muted hover:border-[#c3cad3] hover:text-ink"
                       }`}
                     >
                       {option.label}
@@ -400,7 +475,7 @@ export function TaskDialog({
                       className={`chip h-8 rounded-[8px] border px-2.5 text-[12px] font-medium transition ${
                         active
                           ? "border-brand bg-brand text-white"
-                          : "border-line-2 bg-white text-muted hover:border-[#c9c2b6] hover:text-ink"
+                          : "border-line-2 bg-white text-muted hover:border-[#c3cad3] hover:text-ink"
                       }`}
                     >
                       {preset.label.split(" · ")[1]}
@@ -409,80 +484,86 @@ export function TaskDialog({
                 })}
               </div>
             </div>
-          </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="field">
-              <label htmlFor="priority">Priority</label>
-              <select id="priority" name="priority" defaultValue={task?.priority ?? "medium"}>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="status">Status</label>
-              {/*
-                Progress is the source of truth (0013 enforces it server-side),
-                so the pick is a *preset* on the slider: Done → 100, Pending → 0,
-                In progress → the middle. The two controls can never disagree.
-              */}
-              <select
-                id="status"
-                name="status"
-                value={status}
-                onChange={(e) => {
-                  const next = progressForStatus(e.target.value as typeof status, progress);
-                  setProgress(next);
-                  setStatus(statusFromProgress(next));
-                }}
+            {dueDate ? (
+              <div
+                className="mt-3 rounded-lg border border-[#f0dcbb] bg-[#fdf6ea] px-2.5 py-2 text-[#8a5a13]"
+                aria-live="polite"
               >
-                <option value="pending">Pending</option>
-                <option value="in_progress">In progress</option>
-                <option value="done">Done</option>
-              </select>
-            </div>
+                <div className="text-[11px] font-semibold uppercase tracking-[.06em]">
+                  Free before the deadline
+                </div>
+                {freeLoading ? <p className="mt-1 text-[11.5px]">Checking free hours…</p> : null}
+                {!freeLoading && Object.keys(freeHours).length ? (
+                  <div className="mt-1.5 space-y-1">
+                    {assigneeIds.map((id) => {
+                      const member = members.find((item) => item.userId === id);
+                      if (!member) return null;
+                      const name = displayName(member.profile.fullName);
+                      const free = freeHours[id] ?? 0;
+                      const estimate = Number(estHours);
+                      const needsMore = estHours !== "" && Number.isFinite(estimate) && estimate > free;
+                      const estimateLabel = Number.isFinite(estimate) ? String(estimate) : estHours;
+                      return (
+                        <div key={id} className="text-[11.5px] leading-relaxed">
+                          {name} {free}h free before {shortDate(dueDate)}
+                          {needsMore ? ` — needs ${estimateLabel}h` : ""}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="field">
-            <label htmlFor="progress">
-              Progress <span className="text-ink">{progress}%</span>
-            </label>
-            <input
-              id="progress"
-              name="progress"
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={progress}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setProgress(next);
-                setStatus(statusFromProgress(next));
-              }}
-              style={{ ["--fill" as string]: `${progress}%` }}
-              className="range"
-            />
+            <label htmlFor="priority">Priority</label>
+            <select id="priority" name="priority" defaultValue={task?.priority ?? "medium"}>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
           </div>
+          <p className="rounded-lg border border-line bg-[#f7f8fa] px-3 py-2 text-xs text-muted">
+            New tasks start pending. Assignees send work for review; owners and admins approve or request changes from the task card.
+          </p>
 
           {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
-          {!state?.error && state?.message ? (
+          {state?.ok && !state?.error ? <Alert tone="success">{editing ? "Task saved." : "Task assigned. The assignee can now update progress and send it for review."}{state.message ? ` ${state.message}` : ""}</Alert> : null}
+          {!state?.error && !state?.ok && state?.message ? (
             <p className="rounded-lg border border-[#f0dcbb] bg-[#fdf6ea] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[#8a5a13]">
               {state.message}
             </p>
           ) : null}
 
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={() => setOpen(false)} className="btn-outline">
-              Cancel
+            <button type="button" onClick={close} className="btn-outline">
+              {state?.ok && !editing ? "Done" : "Cancel"}
             </button>
-            <button type="submit" disabled={pending} className="btn-primary">
-              {pending ? "Saving…" : editing ? "Save changes" : "Assign task"}
+            <button type="submit" disabled={pending || (!editing && Boolean(state?.ok))} className="btn-primary">
+              {pending ? "Saving…" : !editing && state?.ok ? "Assigned ✓" : editing ? "Save changes" : "Assign task"}
             </button>
           </div>
         </form>
       </Modal>
     </>
+  );
+}
+
+/**
+ * Keep the dialog's state in a keyed inner instance. Closing resets that
+ * instance, so a second new-task assignment starts with a fresh form and a
+ * fresh action state instead of requiring a page refresh.
+ */
+export function TaskDialog(props: Props) {
+  const [instance, setInstance] = useState(0);
+  return (
+    <TaskDialogContent
+      key={instance}
+      {...props}
+      openOnMount={props.openOnMount && instance === 0}
+      onReset={() => setInstance((value) => value + 1)}
+    />
   );
 }

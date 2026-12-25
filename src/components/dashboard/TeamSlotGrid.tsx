@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { Avatar, EmptyState, Section } from "@/components/ui";
 import { dayLabel, hourLabel, shortDate, weekdayOf } from "@/lib/dates";
-import { WORK_FIRST_HOUR, WORK_HOURS, dayStates } from "@/lib/availability";
+import { WORK_HOURS, dayStates } from "@/lib/availability";
 import { displayName } from "@/lib/format";
-import { minutesLabel, type DayBlock } from "@/lib/plans";
+import { blockColumnSpan, minutesLabel, type DayBlock } from "@/lib/plans";
+import { clientColor } from "@/lib/client-color";
+import type { CSSProperties } from "react";
 import type { AvailabilityStates, Member, PlannedBlock } from "@/lib/types";
 
 /**
@@ -28,14 +30,8 @@ import type { AvailabilityStates, Member, PlannedBlock } from "@/lib/types";
  * monitor.
  */
 
-/*
- * Working window: 8am to 7pm — the same twelve cells the availability grid
- * paints and the planner offers, imported rather than retyped. These three used
- * to hold their own copies; when one said 20 and another said 19, a block ending
- * at 7pm had no cell to end in on this grid.
- */
-const FIRST_HOUR = WORK_FIRST_HOUR;
-const ALL_HOURS = WORK_HOURS;
+/* WORK_HOURS is only the compatibility fallback for older callers. Phase 4
+ * callers pass the union of their members' configured windows instead. */
 
 /** A block this long (3h+) has room to print its name on the row. */
 const LABEL_MIN_HOURS = 3;
@@ -72,6 +68,7 @@ export function TeamSlotGrid({
   today,
   title = "Team slots",
   current,
+  hours: requestedHours,
 }: {
   members: Member[];
   availability: Record<string, AvailabilityStates>;
@@ -90,7 +87,10 @@ export function TeamSlotGrid({
   title?: string;
   /** `?team=` slug carried along, so switching teams keeps the whole view. */
   current?: string | null;
+  /** Union of teammates' configured working windows. */
+  hours?: readonly number[];
 }) {
+  const ALL_HOURS = requestedHours?.length ? [...requestedHours] : WORK_HOURS;
   const total = members.length;
 
   /* Plans are per person: grouping first keeps one member's bar off everyone else's row. */
@@ -148,9 +148,11 @@ export function TeamSlotGrid({
    * header, the rows and the count line always agree — they all ask this.
    */
   const shown = (hour: number) => {
-    const i = hour - FIRST_HOUR;
-    if (i % 2 === 0) return ""; // visible everywhere: 8, 10, 12, 2, 4, 6
-    return i % 3 === 0 ? "hidden sm:block" : "hidden lg:block"; // 9, 3, 7 from sm; 11, 1, 5 at lg
+    // Use the column index, not hour - firstHour: members can have disjoint
+    // windows (for example 6–10 and 18–22), so the union is not contiguous.
+    const i = ALL_HOURS.indexOf(hour);
+    if (i % 2 === 0) return "";
+    return i % 3 === 0 ? "hidden sm:block" : "hidden lg:block";
   };
   const allHourFree = ALL_HOURS.map(freeAt);
   const bestCount = Math.max(0, ...allHourFree);
@@ -159,12 +161,13 @@ export function TeamSlotGrid({
   const fullyFree = allHourFree.filter((n) => n === total).length;
   const plannedToday = rows.reduce((sum, row) => sum + row.blocks.length, 0);
 
-  /* Switching days keeps the team filter and lands back on this card. */
+  /* Switching days keeps the team filter and lands back on this card — the
+     grid lives on the week board (/app/planner), never under Today. */
   const dayLink = (target: string) => {
     const params = new URLSearchParams();
     if (current) params.set("team", current);
     params.set("day", target);
-    return `/app?${params.toString()}#team-slots`;
+    return `/app/planner?${params.toString()}#team-slots`;
   };
 
   return (
@@ -172,7 +175,7 @@ export function TeamSlotGrid({
       title={title}
       subtitle={`${dayTitle(date, today)} · who is free, busy or not filled in`}
       action={
-        <Link href="/app/availability" className="btn-outline btn-sm">
+        <Link href="/app/planner#calendar" className="btn-outline btn-sm">
           Open calendar
         </Link>
       }
@@ -192,7 +195,7 @@ export function TeamSlotGrid({
               className={`flex h-11 flex-col items-center justify-center rounded-[8px] border text-center transition-colors duration-150 ${
                 active
                   ? "border-brand bg-brand text-white"
-                  : "border-line-2 bg-white text-ink-2 hover:border-[#c9c2b6] hover:bg-[#fbfaf8]"
+                  : "border-line-2 bg-white text-ink-2 hover:border-[#c3cad3] hover:bg-[#f7f8fa]"
               }`}
             >
               <span
@@ -219,7 +222,7 @@ export function TeamSlotGrid({
       ) : (
         <>
           {/* ---------------- the day at a glance ---------------- */}
-          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[#fbfaf8] px-3.5 py-2.5 text-[12.5px] text-muted">
+          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[#f7f8fa] px-3.5 py-2.5 text-[12.5px] text-muted">
             <span>
               <b className="text-[15px] font-semibold tabular-nums text-ink">{total}</b>{" "}
               {total === 1 ? "person" : "people"} on the team
@@ -310,7 +313,8 @@ export function TeamSlotGrid({
                        * never collides with the teammate's avatar — but only if
                        * the block is long enough for the text to fit.
                        */
-                      const wide = hit ? hit.block.endHour - hit.block.startHour >= LABEL_MIN_HOURS : false;
+                      const labelColumns = hit ? blockColumnSpan(hit.block, ALL_HOURS) : 0;
+                      const wide = labelColumns >= LABEL_MIN_HOURS;
                       const showLabel = hit && wide && hour === hit.block.startHour;
                       /* A one-cell block has nowhere to put a name; a two-cell
                          block can hold a very short one, so keep it on hover. */
@@ -328,6 +332,11 @@ export function TeamSlotGrid({
                           } ${hit && hit.edge === "first" ? "z-10" : ""}`}
                           data-state={state}
                           data-plan={hit?.edge}
+                          style={
+                            hit
+                              ? ({ "--task-color": clientColor(hit.block.plans[0]?.taskClient).solid } as CSSProperties)
+                              : undefined
+                          }
                           tabIndex={hit ? 0 : undefined}
                           aria-label={
                             hit
@@ -351,7 +360,7 @@ export function TeamSlotGrid({
                              */
                             <span
                               className="pointer-events-none absolute inset-y-0 left-0 z-10 hidden items-center justify-center gap-1.5 px-1.5 lg:flex"
-                              style={{ width: `calc(${hit!.block.endHour - hit!.block.startHour} * 100% - 6px)` }}
+                              style={{ width: `calc(${labelColumns} * 100% - 6px)` }}
                             >
                               {/*
                                 Centred in the bar, not pinned to its left edge.

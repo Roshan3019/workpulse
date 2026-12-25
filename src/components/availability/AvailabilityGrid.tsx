@@ -24,24 +24,20 @@ type Mode = "edit" | "read";
  * planner, the team grid and the totals all share, so a day cannot mean one
  * thing here and another thing on the dashboard.
  */
-const VISIBLE_HOURS = WORK_HOURS;
-
 /** Width of the weekday/date gutter, shared by the ruler and every row. */
 const DAY_GUTTER = "56px";
 
-/** Group hours into 3 blocks so the grid reads as Morning / Afternoon / Evening. */
-const blocks = [
-  { label: "Morning", hours: [8, 9, 10, 11] },
-  { label: "Afternoon", hours: [12, 13, 14, 15, 16] },
-  { label: "Evening", hours: [17, 18, 19] },
-];
-
-/* The hint is written from the hours, so it can never contradict the columns
-   underneath it — it used to say "5p – 8p" over three cells that end at 7p. */
-const BLOCKS = blocks.map((b) => ({
-  ...b,
-  hint: `${hourLabel(b.hours[0])} – ${hourLabel(b.hours[b.hours.length - 1] + 1)}`,
-}));
+function blocksFor(hours: readonly number[]) {
+  const groups = [
+    { label: "Morning", hours: hours.filter((hour) => hour < 12) },
+    { label: "Afternoon", hours: hours.filter((hour) => hour >= 12 && hour < 17) },
+    { label: "Evening", hours: hours.filter((hour) => hour >= 17) },
+  ];
+  return groups.filter((group) => group.hours.length > 0).map((group) => ({
+    ...group,
+    hint: `${hourLabel(group.hours[0])} – ${hourLabel(group.hours[group.hours.length - 1] + 1)}`,
+  }));
+}
 
 export function AvailabilityGrid({
   dates,
@@ -49,15 +45,24 @@ export function AvailabilityGrid({
   mode,
   emptyHint,
   today: serverToday,
+  hours: requestedHours,
+  lockedDates = [],
 }: {
   dates: string[];
   initial: AvailabilityStates;
   mode: Mode;
   emptyHint?: string;
+  /** Member-specific working window; defaults to the legacy 8am–7pm grid. */
+  hours?: readonly number[];
+  /** Approved leave and studio holidays are read-only busy overlays. */
+  lockedDates?: readonly string[];
   /** The user's local today, computed on the server from the wp_tz cookie. */
   today?: string;
 }) {
   const router = useRouter();
+  const visibleHours = requestedHours?.length ? [...requestedHours] : WORK_HOURS;
+  const visibleBlocks = blocksFor(visibleHours);
+  const locked = new Set(lockedDates);
   const editable = mode === "edit";
   const [map, setMap] = useState<AvailabilityStates>(() => ({ ...initial }));
   const [dirty, setDirty] = useState(false);
@@ -89,27 +94,28 @@ export function AvailabilityGrid({
     setDirty(false);
   }, [initial]);
 
-  /** next 7 days from today, so the page is about *this* week. */
-  const days = useMemo(() => dates.slice(0, 7), [dates]);
+  // Render and save the complete window supplied by the page. Slicing here
+  // made the second week load but become unreachable and unsaveable.
+  const days = useMemo(() => [...dates], [dates]);
 
-  const totalFor = useCallback((date: string) => countStates(map[date] ?? {}).free, [map]);
+  const totalFor = useCallback((date: string) => countStates(map[date] ?? {}, visibleHours).free, [map, visibleHours]);
   const weekTotal = useMemo(
-    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}).free, 0),
-    [days, map],
+    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}, visibleHours).free, 0),
+    [days, map, visibleHours],
   );
   const weekBusy = useMemo(
-    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}).busy, 0),
-    [days, map],
+    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}, visibleHours).busy, 0),
+    [days, map, visibleHours],
   );
   const weekUnassigned = useMemo(
-    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}).unassigned, 0),
-    [days, map],
+    () => days.reduce((sum, d) => sum + countStates(map[d] ?? {}, visibleHours).unassigned, 0),
+    [days, map, visibleHours],
   );
 
   const paintCell = useCallback((el: HTMLElement, next: CellState) => {
     const date = el.dataset.date;
     const hour = Number(el.dataset.hour);
-    if (!date || Number.isNaN(hour)) return;
+    if (!date || Number.isNaN(hour) || locked.has(date)) return;
     const key = `${date}:${hour}`;
     if (painted.current.has(key)) return;
     painted.current.add(key);
@@ -153,7 +159,7 @@ export function AvailabilityGrid({
   }, [editable, paintCell, brush]);
 
   function onCellPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (!editable) return;
+    if (!editable || locked.has(event.currentTarget.dataset.date ?? "")) return;
     event.preventDefault();
     // The brush decides what happens — clicking never silently reverses it.
     painted.current.clear();
@@ -161,17 +167,20 @@ export function AvailabilityGrid({
     paintCell(event.currentTarget, brush);
   }
 
-  /** Paint a whole day with the current brush (or clear it). */
+  /** Paint a whole visible day with the current brush (or clear that window). */
   function setDay(date: string, next: CellState) {
+    if (locked.has(date)) return;
     setMap((prev) => {
       const out = { ...prev };
-      if (next === "unassigned") {
-        delete out[date];
-        return out;
+      // Working-hour filtering is display-only: do not erase old states that
+      // are outside the current window when a preset or clear is used.
+      const day = { ...(out[date] ?? {}) };
+      for (const hour of visibleHours) delete day[hour];
+      if (next !== "unassigned") {
+        for (const hour of visibleHours) day[hour] = next as SlotState;
       }
-      const day: Record<number, SlotState> = {};
-      for (const hour of VISIBLE_HOURS) day[hour] = next as SlotState;
-      out[date] = day;
+      if (Object.keys(day).length) out[date] = day;
+      else delete out[date];
       return out;
     });
     setDirty(true);
@@ -184,7 +193,12 @@ export function AvailabilityGrid({
       const out = { ...prev };
       for (const date of days) {
         const dow = fromISODate(date).getDay();
-        if (dow >= 1 && dow <= 5) out[date] = statesFromHours(hours);
+        if (dow < 1 || dow > 5 || locked.has(date)) continue;
+        const day = { ...(out[date] ?? {}) };
+        for (const hour of visibleHours) delete day[hour];
+        Object.assign(day, statesFromHours(hours));
+        if (Object.keys(day).length) out[date] = day;
+        else delete out[date];
       }
       return out;
     });
@@ -195,7 +209,7 @@ export function AvailabilityGrid({
   async function save() {
     setSaving(true);
     setMessage(null);
-    const entries = days.map((date) => ({ date, states: map[date] ?? {} }));
+    const entries = days.filter((date) => !locked.has(date)).map((date) => ({ date, states: map[date] ?? {} }));
     const result = await bulkSaveAvailabilityStatesAction(entries);
     setSaving(false);
     if (result.error) {
@@ -227,7 +241,7 @@ export function AvailabilityGrid({
             {([
               { value: "free", label: "Free", dot: "bg-ok", on: "bg-ok-soft text-ok-dark ring-1 ring-ok/40", ring: "ring-ok/40" },
               { value: "busy", label: "Busy", dot: "bg-bad/70", on: "bg-bad-soft text-[#991b1b] ring-1 ring-bad/30", ring: "ring-bad/30" },
-              { value: "unassigned", label: "Not filled in", dot: "bg-line-2", on: "bg-[#f8f6f3] text-ink-2 ring-1 ring-line-2", ring: "ring-line-2" },
+              { value: "unassigned", label: "Not filled in", dot: "bg-line-2", on: "bg-[#f5f6f9] text-ink-2 ring-1 ring-line-2", ring: "ring-line-2" },
             ] as const).map((option) => {
               const active = brush === option.value;
               return (
@@ -238,7 +252,7 @@ export function AvailabilityGrid({
                   aria-pressed={active}
                   title={`Paint ${option.label.toLowerCase()}`}
                   className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors duration-150 ${
-                    active ? option.on : "text-muted hover:bg-[#f8f6f3] hover:text-ink-2"
+                    active ? option.on : "text-muted hover:bg-[#f5f6f9] hover:text-ink-2"
                   }`}
                 >
                   <i className={`h-2.5 w-2.5 rounded-[3px] ${option.dot}`} aria-hidden="true" />
@@ -255,16 +269,17 @@ export function AvailabilityGrid({
             onChange={(event) => {
               const key = event.target.value as keyof typeof PRESETS | "";
               if (!key) return;
-              applyToWeekdays(PRESETS[key]);
+              const preset = PRESETS[key].filter((hour) => visibleHours.includes(hour));
+              if (preset.length) applyToWeekdays(preset);
               event.currentTarget.value = "";
             }}
           >
             <option value="" disabled>
               Quick fill Mon–Fri…
             </option>
-            <option value="standard">Standard 9am–5pm</option>
-            <option value="mornings">Mornings 8am–1pm</option>
-            <option value="evenings">Evenings 5pm–8pm</option>
+            <option value="standard" disabled={!PRESETS.standard.some((hour) => visibleHours.includes(hour))}>Standard 9am–5pm</option>
+            <option value="mornings" disabled={!PRESETS.mornings.some((hour) => visibleHours.includes(hour))}>Mornings 8am–1pm</option>
+            <option value="evenings" disabled={!PRESETS.evenings.some((hour) => visibleHours.includes(hour))}>Evenings 5pm–8pm</option>
           </select>
 
           <button
@@ -296,7 +311,7 @@ export function AvailabilityGrid({
           </span>
         ) : (
           <span className="ml-auto tabular-nums text-ink-2">
-            <b className="font-semibold">{weekTotal}h</b> free this week
+            <b className="font-semibold">{weekTotal}h</b> free in this window
           </span>
         )}
       </div>
@@ -322,7 +337,7 @@ export function AvailabilityGrid({
         </div>
       ) : null}
 
-      {/* ---------------- the grid: 7 days, 12 hours ---------------- */}
+      {/* ---------------- the complete date and working-hour window ---------------- */}
       {/*
         One grid template for the captions, the hour ruler and every row, so a
         label can never drift off its column. The columns are `1fr`, not 44px:
@@ -332,10 +347,10 @@ export function AvailabilityGrid({
         628px floor — on a phone.
       */}
       <div className="scroll-x -mx-1 px-1">
-        <div className="min-w-[628px]" style={{ display: "grid", gridTemplateColumns: `${DAY_GUTTER} repeat(${VISIBLE_HOURS.length}, minmax(0, 1fr))` }}>
+        <div className="min-w-[628px]" style={{ display: "grid", gridTemplateColumns: `${DAY_GUTTER} repeat(${visibleHours.length}, minmax(0, 1fr))`, minWidth: Math.max(628, visibleHours.length * 44) }}>
           {/* group captions: each spans exactly the hours it names */}
           <div />
-          {BLOCKS.map((block) => (
+          {visibleBlocks.map((block) => (
             <div
               key={block.label}
               className="text-center text-[10.5px] font-medium tracking-[.06em] text-faint uppercase"
@@ -347,7 +362,7 @@ export function AvailabilityGrid({
 
           {/* hour labels, one per column */}
           <div />
-          {VISIBLE_HOURS.map((hour) => (
+          {visibleHours.map((hour) => (
             <div
               key={hour}
               className="border-b border-line pb-1.5 text-center text-[10px] font-medium tabular-nums text-faint"
@@ -357,7 +372,7 @@ export function AvailabilityGrid({
           ))}
 
           {days.map((date) => {
-            const counts = countStates(map[date] ?? {});
+            const counts = countStates(map[date] ?? {}, visibleHours);
             const isToday = date === today;
             const count = counts.free;
             const busyCount = counts.busy;
@@ -387,7 +402,7 @@ export function AvailabilityGrid({
                   </div>
                 </div>
 
-                {VISIBLE_HOURS.map((hour) => {
+                {visibleHours.map((hour) => {
                   const state = cellState(map[date], hour);
                   const label = state === "unassigned" ? "not filled in" : state;
                   return (
@@ -397,14 +412,14 @@ export function AvailabilityGrid({
                       data-date={date}
                       data-hour={hour}
                       data-state={state}
-                      data-readonly={editable ? "false" : "true"}
+                      data-readonly={editable && !locked.has(date) ? "false" : "true"}
                       data-selected={isToday ? "true" : "false"}
                       onPointerDown={onCellPointerDown}
-                      role={editable ? "button" : undefined}
+                      role={editable && !locked.has(date) ? "button" : undefined}
                       aria-label={`${weekdayOf(date)} ${shortDate(date)} ${hourLabel(hour)}, ${label}`}
-                      tabIndex={editable ? 0 : -1}
+                      tabIndex={editable && !locked.has(date) ? 0 : -1}
                       onKeyDown={(event) => {
-                        if (!editable) return;
+                        if (!editable || locked.has(date)) return;
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
                           painted.current.clear();
@@ -428,14 +443,14 @@ export function AvailabilityGrid({
         {days.map((date) => {
           const day = map[date] ?? {};
           const hours = hoursFromStates(day);
-          const counts = countStates(day);
+          const counts = countStates(day, visibleHours);
           const isToday = date === today;
           const touched = counts.free + counts.busy > 0;
           return (
             <div
               key={date}
               className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[12.5px] ${
-                touched ? "border-line bg-white" : "border-dashed border-line-2 bg-[#fbfaf8]"
+                touched ? "border-line bg-white" : "border-dashed border-line-2 bg-[#f7f8fa]"
               }`}
             >
               <span className="font-medium text-ink-2">
@@ -451,7 +466,7 @@ export function AvailabilityGrid({
                 <button
                   type="button"
                   onClick={() => setDay(date, "unassigned")}
-                  disabled={!touched}
+                  disabled={!touched || locked.has(date)}
                   className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-faint transition-colors hover:bg-[#f4f5fa] hover:text-ink-2 disabled:opacity-0"
                   aria-label={`Clear ${weekdayOf(date)}`}
                 >

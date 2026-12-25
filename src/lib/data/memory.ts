@@ -4,6 +4,11 @@ import type {
   AppNotification,
   AvailabilityMap,
   AvailabilityStates,
+  Holiday,
+  LeaveRequest,
+  TaskComment,
+  TaskDeliveryLink,
+  WorkingHours,
   Invite,
   JoinLink,
   JoinRequest,
@@ -19,13 +24,27 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
 import { hoursFromStates, normaliseWeeklyDefault, statesFromHours } from "../availability";
 import { assignedKey, reminderPlan } from "../notifications";
 import { busyStatesForPlans, normaliseBlocks, planDeadlineError } from "../plans";
-import { PLANS, assigneesOf, progressForStatus, statusFromProgress } from "../types";
+import { PLANS, assigneesOf, isAdminRole, progressForStatus, statusFromProgress } from "../types";
+import { DEFAULT_WORKING_HOURS, hoursForWorkingHours, normaliseWorkingHours } from "../working-hours";
 import { seedMemory, type MemoryDatabase } from "./types";
-import type { DataStore, InviteLookup, PlanBlockInput, TaskFilters, TaskPlanFilters } from "./types";
+import {
+  MAX_EMAIL_ATTEMPTS,
+  type DataStore,
+  type InviteLookup,
+  type LeaveFilters,
+  type PendingEmailFilters,
+  type PendingEmailRow,
+  type PlanBlockInput,
+  type TaskFilters,
+  type TaskPlanFilters,
+  type TimeOffInput,
+  type HolidayInput,
+} from "./types";
 
 /**
  * In-memory store used by demo mode. Kept on globalThis so Next's dev
@@ -36,7 +55,15 @@ const GLOBAL_KEY = "__workpulse_memory_db__";
 function db(): MemoryDatabase {
   const g = globalThis as unknown as Record<string, MemoryDatabase | undefined>;
   if (!g[GLOBAL_KEY]) g[GLOBAL_KEY] = seedMemory();
-  return g[GLOBAL_KEY]!;
+  const database = g[GLOBAL_KEY]!;
+  // Keep long-lived dev servers from hot-reloading into a partially upgraded
+  // in-memory database. These are additive collections, never seed resets.
+  database.leaveRequests ??= [];
+  database.holidays ??= [];
+  database.workingHours ??= {};
+  database.taskComments ??= [];
+  database.taskDeliveryLinks ??= [];
+  return database;
 }
 
 export function resetMemoryDatabase(): void {
@@ -103,6 +130,20 @@ export class MemoryStore implements DataStore {
     return db().memberships.find((m) => m.orgId === orgId && m.userId === userId) ?? null;
   }
 
+  async updateProfile(
+    orgId: string,
+    userId: string,
+    patch: { fullName?: string; avatarUrl?: string | null },
+  ): Promise<Profile> {
+    const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
+    if (!membership) throw new Error("Not a member of this organization");
+    const profile = db().profiles.find((p) => p.id === userId);
+    if (!profile) throw new Error("Profile not found");
+    if (patch.fullName !== undefined) profile.fullName = patch.fullName.trim();
+    if (patch.avatarUrl !== undefined) profile.avatarUrl = patch.avatarUrl;
+    return { ...profile };
+  }
+
   /* `addMembership` lives above, next to role changes: both write `memberships`. */
 
   async addMembership(orgId: string, userId: string, role: OrgRole, capacity = 40): Promise<Membership> {
@@ -129,8 +170,8 @@ export class MemoryStore implements DataStore {
       if (owners.length <= 1) throw new Error("An organization must keep at least one owner");
     }
     m.role = role;
-    // Demoting to admin/owner removes availability eligibility (mirrors DB trigger).
-    if (role !== "member") delete db().availability[`${orgId}:${m.userId}`];
+    // Every organisation role can keep and edit its own availability. Role
+    // changes must never erase someone's existing calendar.
   }
 
   async updateMemberCapacity(orgId: string, membershipId: string, capacity: number): Promise<void> {
@@ -176,29 +217,160 @@ export class MemoryStore implements DataStore {
     });
   }
 
-  async createTask(orgId: string, input: Omit<Task, "id" | "orgId" | "createdAt">, _actorId: string): Promise<Task> {
+  async createTask(orgId: string, input: Omit<Task, "id" | "orgId" | "createdAt">, actorId: string): Promise<Task> {
+    const actor = db().memberships.find((m) => m.orgId === orgId && m.userId === actorId);
+    if (!actor || !isAdminRole(actor.role)) throw new Error("Only owners and admins can create tasks");
+    if (input.status !== "pending" || input.progress !== 0) {
+      throw new Error("New tasks start pending; assignees must submit work for review");
+    }
+    if (input.reviewOutcome != null || input.reviewedAt != null || input.reviewedBy != null) {
+      throw new Error("New tasks cannot carry a review decision");
+    }
     const task: Task = { ...input, id: randomUUID(), orgId, createdAt: new Date().toISOString() };
     db().tasks.unshift(task);
     return task;
   }
 
-  async updateTask(orgId: string, taskId: string, patch: Partial<Task>): Promise<void> {
+  async updateTask(orgId: string, taskId: string, patch: Partial<Task>, actorId: string): Promise<void> {
     const t = db().tasks.find((x) => x.orgId === orgId && x.id === taskId);
     if (!t) throw new Error("Task not found");
+    const actor = db().memberships.find((m) => m.orgId === orgId && m.userId === actorId);
+    if (!actor) throw new Error("Not a member of this organization");
+    const admin = isAdminRole(actor.role);
+    if (!admin && !assigneesOf(t).includes(actorId)) {
+      throw new Error("You can only update tasks assigned to you");
+    }
+
     /*
-     * One rule, the same the database enforces in0013: status is derived
-     * from progress. A status sent *without* progress is a preset (done →
-     * 100, pending → 0, in progress → the middle); when both arrive,
-     * progress wins. This is the demo store's equivalent of the trigger —
-     * no caller can store a disagreement.
+     * Keep the demo store's state machine in step with 0017. The actor is
+     * explicit here because the demo has no auth.uid(); Supabase enforces the
+     * same identity through RLS and its review guard.
      */
-    let next = patch;
-    if (next.status !== undefined && next.progress === undefined) {
-      next = { ...next, progress: progressForStatus(next.status, t.progress) };
+    const next = { ...patch };
+    const wasInReview = t.status === "in_review";
+    const metadataKeys = ["reviewOutcome", "reviewedAt", "reviewedBy"] as const;
+    const metadataChanged = metadataKeys.some(
+      (key) => next[key] !== undefined && (next[key] ?? null) !== (t[key] ?? null),
+    );
+    const workflowChanged =
+      (next.status !== undefined && next.status !== t.status) ||
+      (next.progress !== undefined && next.progress !== t.progress);
+
+    // Approval is terminal for workflow purposes. Detail edits and collaboration
+    // remain available, but nobody can reopen or rewrite a completed task.
+    if (t.status === "done" && (workflowChanged || metadataChanged)) {
+      throw new Error("Completed tasks are locked at 100%");
     }
-    if (next.progress !== undefined) {
-      next = { ...next, status: statusFromProgress(next.progress) };
+
+    if (!admin) {
+      const detailKeys = [
+        "title", "client", "description", "assigneeId", "assigneeIds", "estHours",
+        "priority", "deadline", "teamId", "startDate", "dueTime", "orgId",
+      ] as const;
+      const detailChanged = detailKeys.some((key) => {
+        if (next[key] === undefined) return false;
+        if (key === "assigneeIds") return JSON.stringify(next.assigneeIds) !== JSON.stringify(t.assigneeIds);
+        return next[key] !== t[key];
+      });
+      if (detailChanged) throw new Error("Members can only update progress and review status");
     }
+
+    // A detail edit while submitted is not a review decision. In particular,
+    // review metadata cannot be rewritten without changing to a decision.
+    if (wasInReview && (next.status === undefined || next.status === "in_review")) {
+      if (next.progress !== undefined && next.progress !== t.progress) {
+        throw new Error("Progress cannot change while a task is in review");
+      }
+      if (metadataChanged || (!admin && workflowChanged)) {
+        throw new Error("Only owners and admins can review a submitted task");
+      }
+      Object.assign(t, next);
+      return;
+    }
+
+    if (wasInReview) {
+      if (!admin) throw new Error("Only owners and admins can review a submitted task");
+      if (next.status === "done") {
+        if (
+          next.reviewOutcome !== "approved" ||
+          next.reviewedBy !== actorId ||
+          !next.reviewedAt
+        ) {
+          throw new Error("Approval must be recorded by the reviewing owner or admin at 100 percent");
+        }
+        next.progress = 100;
+      } else if (next.status === "in_progress") {
+        if (
+          next.reviewOutcome !== "changes_needed" ||
+          next.reviewedBy !== actorId ||
+          !next.reviewedAt
+        ) {
+          throw new Error("Changes needed must be recorded as a review decision");
+        }
+        if (next.progress !== undefined && next.progress !== t.progress) {
+          throw new Error("Changes needed must preserve progress");
+        }
+        next.progress = t.progress;
+      } else {
+        throw new Error("Only owners and admins can review a submitted task");
+      }
+      Object.assign(t, next);
+      return;
+    }
+
+    if (next.status === "in_review") {
+      if (admin) throw new Error("The assignee must submit this work for review");
+      if (t.status !== "pending" && t.status !== "in_progress") {
+        throw new Error("Only in-progress work can be sent for review");
+      }
+      const outcome = next.reviewOutcome !== undefined ? next.reviewOutcome : t.reviewOutcome;
+      const reviewedAt = next.reviewedAt !== undefined ? next.reviewedAt : t.reviewedAt;
+      const reviewedBy = next.reviewedBy !== undefined ? next.reviewedBy : t.reviewedBy;
+      if (outcome != null || reviewedAt != null || reviewedBy != null) {
+        throw new Error("A new review submission cannot carry an earlier decision");
+      }
+      next.reviewOutcome = null;
+      next.reviewedAt = null;
+      next.reviewedBy = null;
+      next.progress = next.progress ?? t.progress;
+      Object.assign(t, next);
+      return;
+    }
+
+    // A returned 100% task is the one ordinary write allowed to remain at 100
+    // without a new review. Do not extend that exception to a different value.
+    const returnedAt100 =
+      t.status === "in_progress" &&
+      t.progress === 100 &&
+      t.reviewOutcome === "changes_needed" &&
+      (next.status === undefined || next.status === "in_progress") &&
+      (next.progress === undefined || next.progress === 100);
+
+    if (next.status === "done") {
+      throw new Error("Task completion requires owner or admin approval");
+    }
+    if (metadataChanged) {
+      throw new Error("Only a review decision can change review metadata");
+    }
+    if (
+      next.progress !== undefined &&
+      next.progress >= 100 &&
+      !returnedAt100
+    ) {
+      throw new Error("Send the work for review instead of marking it done");
+    }
+
+    if (returnedAt100) {
+      next.status = "in_progress";
+      next.progress = 100;
+    } else if (next.status === undefined && next.progress !== undefined) {
+      next.status = statusFromProgress(next.progress);
+    } else if (next.status !== undefined && next.progress === undefined) {
+      next.progress = progressForStatus(next.status, t.progress);
+    } else if (next.progress !== undefined && next.status !== undefined) {
+      next.status = statusFromProgress(next.progress);
+    }
+
     Object.assign(t, next);
   }
 
@@ -207,8 +379,77 @@ export class MemoryStore implements DataStore {
     const list = d.tasks;
     const i = list.findIndex((x) => x.orgId === orgId && x.id === taskId);
     if (i >= 0) list.splice(i, 1);
-    /* Same cascade the database has (0012): no inbox row for a dead task. */
+    /* Same cascade the database has (0012): no orphaned collaboration rows. */
     d.notifications = d.notifications.filter((n) => n.taskId !== taskId);
+    d.taskComments = d.taskComments.filter((c) => c.taskId !== taskId);
+    d.taskDeliveryLinks = d.taskDeliveryLinks.filter((l) => l.taskId !== taskId);
+  }
+
+  /* --------------------- task comments and links ------------------------ */
+
+  async listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]> {
+    const wanted = taskIds ? new Set(taskIds) : null;
+    return db()
+      .taskComments.filter((comment) => comment.orgId === orgId && (!wanted || wanted.has(comment.taskId)))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((comment) => ({ ...comment }));
+  }
+
+  async addTaskComment(orgId: string, taskId: string, authorId: string, body: string): Promise<TaskComment> {
+    const task = db().tasks.find((t) => t.orgId === orgId && t.id === taskId);
+    const author = db().memberships.find((m) => m.orgId === orgId && m.userId === authorId);
+    if (!task) throw new Error("Task not found in this organization");
+    if (!author) throw new Error("Not a member of this organization");
+    const clean = body.trim();
+    if (!clean) throw new Error("Write a comment first");
+    const row: TaskComment = {
+      id: randomUUID(),
+      orgId,
+      taskId,
+      authorId,
+      body: clean,
+      createdAt: new Date().toISOString(),
+    };
+    db().taskComments.push(row);
+    return { ...row };
+  }
+
+  async listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]> {
+    const wanted = taskIds ? new Set(taskIds) : null;
+    return db()
+      .taskDeliveryLinks.filter((link) => link.orgId === orgId && (!wanted || wanted.has(link.taskId)))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((link) => ({ ...link }));
+  }
+
+  async addTaskDeliveryLink(
+    orgId: string,
+    taskId: string,
+    createdBy: string,
+    input: { url: string; label?: string | null },
+  ): Promise<TaskDeliveryLink> {
+    const task = db().tasks.find((t) => t.orgId === orgId && t.id === taskId);
+    const author = db().memberships.find((m) => m.orgId === orgId && m.userId === createdBy);
+    if (!task) throw new Error("Task not found in this organization");
+    if (!author) throw new Error("Not a member of this organization");
+    let url: URL;
+    try {
+      url = new URL(input.url);
+    } catch {
+      throw new Error("Enter a complete http(s) link");
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Links must use http or https");
+    const row: TaskDeliveryLink = {
+      id: randomUUID(),
+      orgId,
+      taskId,
+      url: url.toString(),
+      label: input.label?.trim() || null,
+      createdBy,
+      createdAt: new Date().toISOString(),
+    };
+    db().taskDeliveryLinks.push(row);
+    return { ...row };
   }
 
   async getAvailability(
@@ -229,7 +470,6 @@ export class MemoryStore implements DataStore {
   async saveAvailability(orgId: string, userId: string, date: string, hours: number[]): Promise<void> {
     const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
     if (!membership) throw new Error("Not a member of this organization");
-    if (membership.role !== "member") throw new Error("Availability is only tracked for members");
     const key = `${orgId}:${userId}`;
     const map = (db().availability[key] ??= {});
     const clean = [...new Set(hours)].filter((h) => h >= 0 && h <= 23).sort((a, b) => a - b);
@@ -330,7 +570,6 @@ export class MemoryStore implements DataStore {
   ): Promise<void> {
     const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
     if (!membership) throw new Error("Not a member of this organization");
-    if (membership.role !== "member") throw new Error("Availability is only tracked for members");
     const key = `${orgId}:${userId}`;
     const store = (db().availabilityStates[key] ??= {});
     const clean = Object.fromEntries(
@@ -343,6 +582,135 @@ export class MemoryStore implements DataStore {
     const hours = hoursFromStates(clean);
     if (hours.length) legacy[date] = hours;
     else delete legacy[date];
+  }
+
+  /* --------------------- leave, holidays and hours ---------------------- */
+
+  async listLeaveRequests(orgId: string, filters: LeaveFilters = {}): Promise<LeaveRequest[]> {
+    const dates = filters.dates ? [...filters.dates].sort() : null;
+    const from = dates?.[0];
+    const to = dates?.at(-1);
+    return db()
+      .leaveRequests.filter((request) => {
+        if (request.orgId !== orgId) return false;
+        if (filters.userId && request.userId !== filters.userId) return false;
+        if (filters.status && filters.status !== "all" && request.status !== filters.status) return false;
+        if (from && to && (request.startDate > to || request.endDate < from)) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((request) => ({ ...request }));
+  }
+
+  async requestLeave(orgId: string, userId: string, input: TimeOffInput): Promise<LeaveRequest> {
+    const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
+    if (!membership) throw new Error("Not a member of this organization");
+    if (input.startDate > input.endDate) throw new Error("The start date must be on or before the end date");
+    const existing = db().leaveRequests.find(
+      (r) => r.orgId === orgId && r.userId === userId && r.status === "pending" && r.startDate <= input.endDate && r.endDate >= input.startDate,
+    );
+    if (existing) throw new Error("You already have a pending request for those dates");
+    const row: LeaveRequest = {
+      id: randomUUID(),
+      orgId,
+      userId,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      note: input.note?.trim() || null,
+      status: "pending",
+      reviewedBy: null,
+      reviewedAt: null,
+      createdAt: new Date().toISOString(),
+    };
+    db().leaveRequests.push(row);
+    return { ...row };
+  }
+
+  async reviewLeaveRequest(
+    orgId: string,
+    requestId: string,
+    decision: "approved" | "rejected",
+    actorId: string,
+  ): Promise<void> {
+    const actor = db().memberships.find((m) => m.orgId === orgId && m.userId === actorId);
+    if (!actor || !isAdminRole(actor.role)) throw new Error("Only owners and admins can review leave");
+    const request = db().leaveRequests.find((r) => r.orgId === orgId && r.id === requestId);
+    if (!request) throw new Error("Leave request not found");
+    if (request.status !== "pending") throw new Error("That request has already been reviewed");
+    request.status = decision;
+    request.reviewedBy = actorId;
+    request.reviewedAt = new Date().toISOString();
+  }
+
+  async listHolidays(orgId: string, dates?: string[]): Promise<Holiday[]> {
+    const wanted = dates ? new Set(dates) : null;
+    return db()
+      .holidays.filter((holiday) => holiday.orgId === orgId && (!wanted || wanted.has(holiday.date)))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map((holiday) => ({ ...holiday }));
+  }
+
+  async createHoliday(orgId: string, actorId: string, input: HolidayInput): Promise<Holiday> {
+    const actor = db().memberships.find((m) => m.orgId === orgId && m.userId === actorId);
+    if (!actor || !isAdminRole(actor.role)) throw new Error("Only owners and admins can add holidays");
+    const name = input.name.trim();
+    if (!name) throw new Error("Give the holiday a name");
+    if (db().holidays.some((h) => h.orgId === orgId && h.date === input.date)) {
+      throw new Error("A holiday already exists on that date");
+    }
+    const row: Holiday = {
+      id: randomUUID(),
+      orgId,
+      date: input.date,
+      name,
+      createdBy: actorId,
+      createdAt: new Date().toISOString(),
+    };
+    db().holidays.push(row);
+    return { ...row };
+  }
+
+  async deleteHoliday(orgId: string, holidayId: string, actorId: string): Promise<void> {
+    const actor = db().memberships.find((m) => m.orgId === orgId && m.userId === actorId);
+    if (!actor || !isAdminRole(actor.role)) throw new Error("Only owners and admins can remove holidays");
+    db().holidays = db().holidays.filter((h) => !(h.orgId === orgId && h.id === holidayId));
+  }
+
+  async getWorkingHours(orgId: string, userId: string): Promise<WorkingHours> {
+    const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
+    if (!membership) throw new Error("Not a member of this organization");
+    const saved = db().workingHours[`${orgId}:${userId}`];
+    return saved ? normaliseWorkingHours({ ...saved, configured: true }) : { ...DEFAULT_WORKING_HOURS };
+  }
+
+  async listWorkingHours(orgId: string, userIds: string[]): Promise<Record<string, WorkingHours>> {
+    const out: Record<string, WorkingHours> = {};
+    for (const userId of userIds) {
+      const saved = db().workingHours[`${orgId}:${userId}`];
+      if (saved) out[userId] = normaliseWorkingHours({ ...saved, configured: true });
+    }
+    return out;
+  }
+
+  async setWorkingHours(
+    orgId: string,
+    userId: string,
+    input: Omit<WorkingHours, "configured">,
+  ): Promise<void> {
+    const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
+    if (!membership) throw new Error("Not a member of this organization");
+    if (
+      !Number.isInteger(input.startHour) ||
+      !Number.isInteger(input.endHour) ||
+      input.startHour < 0 ||
+      input.startHour > 23 ||
+      input.endHour < 1 ||
+      input.endHour > 24 ||
+      input.endHour <= input.startHour
+    ) {
+      throw new Error("Working hours must be a non-overnight window within one day");
+    }
+    db().workingHours[`${orgId}:${userId}`] = normaliseWorkingHours({ ...input, configured: true });
   }
 
   /* ------------------------- join link + requests ------------------------ */
@@ -428,6 +796,27 @@ export class MemoryStore implements DataStore {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  async listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]> {
+    return db()
+      .weekConfirms.filter((c) => c.orgId === orgId && c.weekStart === weekStart)
+      .map((c) => ({ ...c }));
+  }
+
+  async upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm> {
+    const d = db();
+    const existing = d.weekConfirms.find(
+      (c) => c.orgId === orgId && c.userId === userId && c.weekStart === weekStart,
+    );
+    const confirmedAt = new Date().toISOString();
+    if (existing) {
+      existing.confirmedAt = confirmedAt;
+      return { ...existing };
+    }
+    const row: WeekConfirm = { orgId, userId, weekStart, confirmedAt };
+    d.weekConfirms.push(row);
+    return { ...row };
+  }
+
   async approveJoinRequest(orgId: string, requestId: string): Promise<void> {
     const d = db();
     const request = d.joinRequests.find((r) => r.orgId === orgId && r.id === requestId);
@@ -495,7 +884,6 @@ export class MemoryStore implements DataStore {
   async setWeeklyDefault(orgId: string, userId: string, week: WeeklyDefault | null): Promise<void> {
     const membership = db().memberships.find((m) => m.orgId === orgId && m.userId === userId);
     if (!membership) throw new Error("Not a member of this organization");
-    if (membership.role !== "member") throw new Error("Availability is only tracked for members");
     const key = `${orgId}:${userId}`;
     const clean = normaliseWeeklyDefault(week);
     if (Object.keys(clean).length) db().weeklyDefaults[key] = clean;
@@ -532,6 +920,21 @@ export class MemoryStore implements DataStore {
     if (!task) throw new Error("Task not found");
     if (!assigneesOf(task).includes(input.userId)) {
       throw new Error("Only someone on the task can plan hours for it");
+    }
+    if ((task.status === "done" || task.status === "in_review") && input.blocks.length) {
+      throw new Error("Completed or submitted tasks cannot be planned");
+    }
+
+    const savedHours = d.workingHours[`${orgId}:${input.userId}`];
+    const allowedHours = new Set(
+      hoursForWorkingHours(savedHours ? normaliseWorkingHours({ ...savedHours, configured: true }) : DEFAULT_WORKING_HOURS),
+    );
+    for (const block of input.blocks) {
+      for (let hour = block.startHour; hour < block.endHour; hour += 1) {
+        if (!allowedHours.has(hour)) {
+          throw new Error("Plan only hours inside your configured working window. Update your working hours in Settings first.");
+        }
+      }
     }
 
     /*
@@ -644,6 +1047,9 @@ export class MemoryStore implements DataStore {
       id: randomUUID(),
       readAt: null,
       createdAt: new Date().toISOString(),
+      // The email channel starts every row pending (0016 defaults).
+      emailedAt: null,
+      emailAttempts: 0,
       ...row,
     });
   }
@@ -696,6 +1102,49 @@ export class MemoryStore implements DataStore {
         n.readAt = readAt;
       }
     }
+  }
+
+  /* The email channel (item 8) — same contracts as the real table's 0016
+     columns, so demo mode and production can never disagree about what
+     "already emailed" means. */
+
+  async listPendingEmails(limit = 50, filters: PendingEmailFilters = {}): Promise<PendingEmailRow[]> {
+    const recipients = filters.userIds ? new Set(filters.userIds) : null;
+    return db()
+      .notifications.filter(
+        (n) =>
+          !n.emailedAt &&
+          (n.emailAttempts ?? 0) < MAX_EMAIL_ATTEMPTS &&
+          (!filters.orgId || n.orgId === filters.orgId) &&
+          (!filters.taskId || n.taskId === filters.taskId) &&
+          (!filters.kind || n.kind === filters.kind) &&
+          (!recipients || recipients.has(n.userId)),
+      )
+      .slice()
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .slice(0, limit)
+      .map((n) => ({
+        id: n.id,
+        orgId: n.orgId,
+        userId: n.userId,
+        actorId: n.actorId,
+        kind: n.kind,
+        taskId: n.taskId,
+        dedupeKey: n.dedupeKey,
+        attempts: n.emailAttempts ?? 0,
+      }));
+  }
+
+  async markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void> {
+    const row = db().notifications.find((n) => n.id === id);
+    if (!row) return;
+    if (outcome.ok) row.emailedAt = new Date().toISOString();
+    else row.emailAttempts = outcome.attempts + 1;
+  }
+
+  async listOrgIds(): Promise<string[]> {
+    const d = db();
+    return [...new Set([d.org.id, ...d.orgs.map((o) => o.id), ...d.memberships.map((m) => m.orgId)])];
   }
 
   async listInvites(orgId: string): Promise<Invite[]> {

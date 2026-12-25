@@ -45,7 +45,7 @@ export const taskSchema = z.object({
   assigneeId: z.string().uuid().optional(),
   estHours: z.coerce.number().min(0.25, "Minimum 0.25h").max(500, "Maximum 500h"),
   progress: z.coerce.number().int().min(0).max(100).default(0),
-  status: z.enum(["pending", "in_progress", "done"]).default("pending"),
+  status: z.enum(["pending", "in_progress", "in_review", "done"]).default("pending"),
   priority: z.enum(["low", "medium", "high"]).default("medium"),
   deadline: isoDate.nullable().optional(),
   startDate: isoDate.nullable().optional(),
@@ -67,8 +67,61 @@ export const taskSchema = z.object({
 export const memberProgressSchema = z.object({
   taskId: z.string().min(1),
   progress: z.coerce.number().int().min(0).max(100),
-  status: z.enum(["pending", "in_progress", "done"]),
+  status: z.enum(["pending", "in_progress", "in_review", "done"]),
 });
+
+export const reviewTaskSchema = z.object({
+  taskId: z.string().min(1),
+  decision: z.enum(["approved", "changes_needed"]),
+  note: z.string().trim().max(2000).optional().default(""),
+});
+
+export const leaveRequestSchema = z.object({
+  startDate: isoDate,
+  endDate: isoDate,
+  note: z.string().trim().max(1000).optional().default(""),
+});
+
+export const holidaySchema = z.object({
+  date: isoDate,
+  name: z.string().trim().min(1, "Give the holiday a name").max(120),
+});
+
+export const workingHoursSchema = z.object({
+  startHour: z.coerce.number().int().min(0).max(23),
+  endHour: z.coerce.number().int().min(1).max(24),
+  timeZone: z.string().trim().max(100).nullable().optional(),
+}).refine((value) => value.endHour > value.startHour, {
+  message: "End hour must be after the start hour; overnight windows are not supported",
+});
+
+export const profileSchema = z.object({
+  fullName: z.string().trim().min(2, "Tell us your name").max(80),
+});
+
+export const commentSchema = z.object({
+  taskId: z.string().min(1),
+  body: z.string().trim().min(1, "Write a comment first").max(2000),
+});
+
+export const deliveryLinkSchema = z.object({
+  taskId: z.string().min(1),
+  url: z.string().trim().max(2000).refine((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:";
+    } catch {
+      return false;
+    }
+  }, "Enter a complete http(s) link"),
+  label: z.string().trim().max(120).optional().default(""),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Enter your current password"),
+  password: passwordSchema,
+  confirm: z.string().min(1, "Confirm your new password"),
+}).refine((value) => value.password === value.confirm, { message: "Passwords don't match" });
 
 export const roleSchema = z.enum(["owner", "admin", "member"]);
 

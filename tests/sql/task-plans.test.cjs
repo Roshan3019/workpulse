@@ -103,6 +103,31 @@ const hour = (h) => (h === 0 ? "12a" : h < 12 ? `${h}a` : h === 12 ? "12p" : `${
     ordered.map((b) => `${b.date.slice(5)}@${b.startHour}`).join(" "),
   );
 
+  check(
+    "disjoint working windows measure label width in rendered columns",
+    plans.blockColumnSpan({ startHour: 17, endHour: 20 }, [8, 9, 17, 18, 19, 21]) === 3,
+  );
+  check(
+    "a late block can extend to midnight without passing 24",
+    (() => {
+      const hours = Array.from({ length: 24 }, (_, hour) => hour);
+      const resized = plans.resizePlanBlock({ date: "2026-11-24", startHour: 22, endHour: 23, minutes: 60 }, 1, hours);
+      return resized.endHour === 24 && resized.minutes === 60;
+    })(),
+  );
+  check(
+    "resizing respects disjoint gaps and caps effort when shrinking",
+    (() => {
+      const hours = [17, 18, 19, 21];
+      const extended = plans.resizePlanBlock({ date: "2026-11-24", startHour: 17, endHour: 19, minutes: 60 }, 1, hours);
+      const blocked = plans.resizePlanBlock(extended, 1, hours);
+      const shrunk = plans.resizePlanBlock({ date: "2026-11-24", startHour: 17, endHour: 20, minutes: 180 }, -1, hours);
+      const outside = { date: "2026-11-24", startHour: 22, endHour: 23, minutes: 60 };
+      const untouched = plans.resizePlanBlock(outside, -1, [8, 9, 10]);
+      return extended.endHour === 20 && blocked.endHour === 20 && shrunk.endHour === 19 && shrunk.minutes === 120 && untouched === outside;
+    })(),
+  );
+
   const states = plans.mergePlansIntoStates(
     { 9: "free", 10: "free", 14: "busy" },
     plans.dayBlocks(

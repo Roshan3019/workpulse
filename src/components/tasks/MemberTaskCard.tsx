@@ -1,13 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui";
 import { ProgressSlider } from "@/components/tasks/ProgressSlider";
+import { clientColor } from "@/lib/client-color";
 import { updateProgressAction } from "@/lib/actions/tasks";
 import { TaskPlanDialog } from "@/components/tasks/TaskPlanDialog";
+import { TaskCollaboration } from "@/components/tasks/TaskCollaboration";
 import { countdownLabel, dueDateOf, dueLabel, hourLabel } from "@/lib/dates";
-import { blockHours, minutesLabel, PLAN_FIRST_HOUR } from "@/lib/plans";
+import { blockHours, minutesLabel } from "@/lib/plans";
 import {
   STATUS_LABEL,
   progressForStatus,
@@ -16,11 +18,14 @@ import {
   type Task,
   type TaskPlan,
   type TaskStatus,
+  type TaskComment,
+  type TaskDeliveryLink,
 } from "@/lib/types";
 
 const STATUS_TONE = {
   pending: "grey",
   in_progress: "indigo",
+  in_review: "amber",
   done: "green",
 } as const;
 
@@ -29,6 +34,11 @@ export function MemberTaskCard({
   plans = [],
   availability = {},
   days = [],
+  comments = [],
+  links = [],
+  currentUserId,
+  canReview = false,
+  hours,
 }: {
   task: Task;
   /** This member's planned blocks for this task (all days). */
@@ -37,6 +47,11 @@ export function MemberTaskCard({
   availability?: AvailabilityStates;
   /** The days the page loaded (viewer's timezone) — the planner offers only these. */
   days?: string[];
+  comments?: TaskComment[];
+  links?: TaskDeliveryLink[];
+  currentUserId: string;
+  canReview?: boolean;
+  hours?: readonly number[];
 }) {
   const [planOpen, setPlanOpen] = useState(false);
   const router = useRouter();
@@ -45,10 +60,17 @@ export function MemberTaskCard({
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [saved, setSaved] = useState(false);
 
+  useEffect(() => {
+    setProgress(task.progress);
+    setStatus(task.status);
+  }, [task.id, task.progress, task.status]);
+
   const done = status === "done";
+  const inReview = status === "in_review";
   const overdue = Boolean(task.deadline) && !done && dueDateOf(task.deadline!, task.dueTime).getTime() < Date.now();
 
   function persist(nextProgress: number, nextStatus: TaskStatus) {
+    if (done || inReview || nextProgress >= 100) return;
     startTransition(async () => {
       const result = await updateProgressAction({
         taskId: task.id,
@@ -74,6 +96,7 @@ export function MemberTaskCard({
         task={{
           id: task.id,
           title: task.title,
+          client: task.client,
           estHours: Number(task.estHours),
           deadline: task.deadline,
           dueTime: task.dueTime,
@@ -82,11 +105,18 @@ export function MemberTaskCard({
         plans={plans}
         availability={availability}
         days={days}
+        hours={hours}
         open={planOpen}
         onClose={() => setPlanOpen(false)}
       />
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-medium text-brand-dark">
+        <span
+          className="rounded-md px-1.5 py-0.5 text-[12px] font-semibold"
+          style={{
+            background: clientColor(task.client).soft,
+            color: clientColor(task.client).text,
+          }}
+        >
           {task.client || "No client"}
         </span>
         {task.deadline ? (
@@ -116,7 +146,7 @@ export function MemberTaskCard({
         <button
           type="button"
           onClick={() => setPlanOpen(true)}
-          disabled={done}
+          disabled={done || inReview}
           className="btn-outline btn-sm disabled:opacity-50"
         >
           {plannedMinutesTotal ? "Adjust my hours" : "Plan my hours"}
@@ -157,17 +187,25 @@ export function MemberTaskCard({
 
       <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_220px] sm:items-end">
         <div>
-          <ProgressSlider
-            taskId={task.id}
-            title={task.title}
-            initialProgress={progress}
-            status={status}
-            onProgressChange={(value) => {
-              setProgress(value);
-              // Keep the status pill honest as the bar is dragged (0 → pending!).
-              setStatus(statusFromProgress(value));
-            }}
-          />
+          {done ? (
+            <div className="rounded-xl border border-line bg-[#f7f8fa] p-3 text-[13px] text-muted">
+              Completed at 100%. Progress is locked after approval.
+            </div>
+          ) : inReview ? (
+            <div className="rounded-xl border border-[#ead7a7] bg-[#fffaf0] p-3 text-[13px] text-[#76500d]">Submitted for review at {task.progress}%. You can edit progress after the decision.</div>
+          ) : (
+            <ProgressSlider
+              taskId={task.id}
+              title={task.title}
+              initialProgress={progress}
+              status={status}
+              onProgressChange={(value) => {
+                setProgress(value);
+                // Keep the current state until the review action succeeds.
+                if (value < 100) setStatus(statusFromProgress(value));
+              }}
+            />
+          )}
         </div>
 
         <div>
@@ -177,7 +215,7 @@ export function MemberTaskCard({
           <select
             id={`status-${task.id}`}
             value={status}
-            disabled={pending}
+            disabled={pending || inReview || done}
             onChange={(event) => {
               const value = event.target.value as TaskStatus;
               /*
@@ -185,21 +223,24 @@ export function MemberTaskCard({
                * Done → 100, Pending → 0, In progress → the middle — so what
                * the select says is exactly what gets stored.
                */
-              const nextProgress = progressForStatus(value, progress);
+              const nextProgress = value === "in_progress" && progress >= 100 ? 95 : progressForStatus(value, progress);
+              const next = value === "in_progress" ? "in_progress" : statusFromProgress(nextProgress);
               setProgress(nextProgress);
-              setStatus(statusFromProgress(nextProgress));
-              persist(nextProgress, statusFromProgress(nextProgress));
+              setStatus(next);
+              persist(nextProgress, next);
             }}
             className="w-full rounded-xl border border-line-2 bg-white px-3.5 py-3 text-sm font-semibold outline-none focus:border-brand"
           >
+            {status === "in_review" ? <option value="in_review">In review</option> : null}
+            {status === "done" ? <option value="done">Done</option> : null}
             <option value="pending">Pending</option>
             <option value="in_progress">In progress</option>
-            <option value="done">Done</option>
           </select>
         </div>
       </div>
 
-      <div className="mt-2 h-4 text-[11.5px] font-bold text-ok-dark">{pending ? "Saving…" : ""}</div>
+      <div className="mt-2 h-4 text-[11.5px] font-bold text-ok-dark">{pending ? "Saving…" : saved ? "Progress saved ✓" : ""}</div>
+      <TaskCollaboration task={task} comments={comments} links={links} currentUserId={currentUserId} canReview={canReview} />
     </article>
   );
 }

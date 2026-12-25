@@ -1,13 +1,12 @@
 /**
  * Notifications — the rules, the keys and the words.
  *
- * The client asked for in-app notifications only (this round): a bell in the
- * app shell with an unread badge, telling a freelancer they were assigned a
- * task, and reminding them when a deadline is close. Email and WhatsApp are
- * deliberately *not* wired here; the design keeps that door open: every
- * notification is `(kind, task, actor)` and the words are derived from the
- * task, so a future sender can render the same copy for another channel
- * without the rows changing shape.
+ * The app shell has a bell with an unread badge, telling a freelancer they
+ * were assigned a task and reminding them when a deadline is close. The email
+ * channel renders this same copy; WhatsApp remains deliberately unwired.
+ * Every notification is `(kind, task, actor)` and the words are derived from
+ * the task, so another channel can render the same copy without the rows
+ * changing shape.
  *
  * Three kinds, all insert-once (see the dedupe keys — the unique constraint in
  * `0012_notifications.sql` is `(org_id, dedupe_key)`):

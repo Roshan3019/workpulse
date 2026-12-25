@@ -79,7 +79,10 @@ export function statesFromLegacyMap(map: AvailabilityMap): AvailabilityStates {
  * have not filled in Thursday" is a different message from "you're busy on
  * Thursday", and the whole point of the third state is to tell them apart.
  */
-export function countStates(states: Record<number, SlotState>): {
+export function countStates(
+  states: Record<number, SlotState>,
+  hours: readonly number[] = WORK_HOURS,
+): {
   free: number;
   busy: number;
   unassigned: number;
@@ -95,12 +98,12 @@ export function countStates(states: Record<number, SlotState>): {
    * "timings are mismatching" complaint. A state outside the window (old data
    * from before the window narrowed) is ignored rather than counted.
    */
-  for (const hour of WORK_HOURS) {
+  for (const hour of hours) {
     const v = states[hour];
     if (v === "free") free++;
     else if (v === "busy") busy++;
   }
-  return { free, busy, unassigned: WORK_HOURS.length - free - busy };
+  return { free, busy, unassigned: hours.length - free - busy };
 }
 
 /**
@@ -117,14 +120,17 @@ export const WORK_HOURS: number[] = Array.from(
 );
 
 /** Totals across several days — used by the admin overview. */
-export function countStatesAcross(days: Record<number, SlotState>[]): {
+export function countStatesAcross(
+  days: Record<number, SlotState>[],
+  hours: readonly number[] = WORK_HOURS,
+): {
   free: number;
   busy: number;
   unassigned: number;
 } {
   return days.reduce<{ free: number; busy: number; unassigned: number }>(
     (acc, day) => {
-      const c = countStates(day);
+      const c = countStates(day, hours);
       return {
         free: acc.free + c.free,
         busy: acc.busy + c.busy,

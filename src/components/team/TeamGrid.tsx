@@ -80,13 +80,7 @@ export function TeamGrid({
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-muted">Free next 7 days</dt>
                   <dd className="font-bold">
-                    {member.role === "member" ? (
-                      `${freeHours[member.userId] ?? 0}h`
-                    ) : (
-                      <span className="text-faint" title="Availability is only tracked for members">
-                        not tracked
-                      </span>
-                    )}
+                    `${freeHours[member.userId] ?? 0}h`
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -122,11 +116,11 @@ export function TeamGrid({
                   defaultValue={member.role}
                   disabled={!canChangeRole || pending || busyId === member.id}
                   onChange={(event) => run(member.id, () => changeRoleAction(member.id, event.target.value))}
-                  className="mt-1.5 w-full rounded-xl border border-line-2 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-brand disabled:cursor-not-allowed disabled:bg-[#faf9f6] disabled:text-faint"
+                  className="mt-1.5 w-full rounded-xl border border-line-2 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-brand disabled:cursor-not-allowed disabled:bg-[#f4f6f8] disabled:text-faint"
                 >
-                  <option value="member">Member: own tasks and availability</option>
-                  <option value="admin">Admin: manages people and tasks</option>
-                  {isOwner ? <option value="owner">Owner: full control</option> : null}
+                  <option value="member">Member: tasks and own availability</option>
+                  <option value="admin">Admin: tasks, people and own availability</option>
+                  {isOwner ? <option value="owner">Owner: full control and own availability</option> : null}
                 </select>
 
                 {isSelf ? (
@@ -139,9 +133,7 @@ export function TeamGrid({
                   </p>
                 ) : (
                   <p className="mt-1.5 text-[11.5px] text-faint">
-                    {member.role === "member"
-                      ? "Admins have no availability calendar."
-                      : "Demoting to member gives them an availability calendar."}
+                    "Owners and admins have the same task and self-availability access as members."
                   </p>
                 )}
               </div>

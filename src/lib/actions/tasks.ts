@@ -3,10 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { getStore } from "../data";
 import { requireAdmin, requireSession } from "../session";
-import { memberProgressSchema, taskSchema, teamSchema } from "../validation";
+import { memberProgressSchema, reviewTaskSchema, taskSchema, teamSchema } from "../validation";
 import { assigneesOf, isAdminRole, progressForStatus, statusFromProgress, type Task } from "../types";
 import { resolveTaskTeam, STUDIO_WIDE } from "../task-teams";
 import { busyStatesForPlans, normaliseBlocks, planDeadlineError, validatePlanBlock } from "../plans";
+import { runEmailPass } from "../notify-email";
+import { datesBetween, freeHoursInWindow, isISODate } from "../free-before-deadline";
+import { loadFreeStates } from "../load-availability";
+import { hoursForWorkingHours } from "../working-hours";
 
 export type ActionResult = { error?: string; ok?: boolean; message?: string };
 
@@ -35,6 +39,9 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
   const session = await requireAdmin();
   const store = getStore();
   const orgId = session.organization.id;
+  const id = String(formData.get("id") ?? "");
+  const existingTask = id ? (await store.listTasks(orgId)).find((task) => task.id === id) : null;
+  if (id && !existingTask) return { error: "Task not found" };
 
   /*
    * Assignees arrive as repeated `assigneeIds` fields (one per ticked person).
@@ -109,7 +116,8 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
    * "done" on the form implies 100%, and everything else is derived from the
    * number — so a stale status select can never store a disagreement.
    */
-  const progress = parsed.data.status === "done" ? 100 : parsed.data.progress;
+  // The general edit form changes task details only. Assignees submit review
+  // and owners/admins decide it through the explicit review controls.
   const patch = {
     title: parsed.data.title,
     client: parsed.data.client,
@@ -117,8 +125,9 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
     assigneeId: assigneeIds[0],
     assigneeIds,
     estHours: parsed.data.estHours,
-    progress,
-    status: statusFromProgress(progress),
+    // Existing rows keep their workflow state. In particular, editing a
+    // returned 100% task must not turn it back into done.
+    ...(existingTask ? {} : { progress: 0, status: "pending" as const }),
     priority: parsed.data.priority,
     deadline: parsed.data.deadline ?? null,
     startDate: parsed.data.startDate ?? null,
@@ -126,15 +135,14 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
     teamId: teamChoice.teamId,
   };
 
-  const id = String(formData.get("id") ?? "");
   let savedId = id;
   try {
     if (id) {
-      await store.updateTask(orgId, id, patch);
+      await store.updateTask(orgId, id, patch, session.user.id);
     } else {
       const created = await store.createTask(
         orgId,
-        { ...patch, description: parsed.data.description || null },
+        { ...patch, progress: 0, status: "pending", description: parsed.data.description || null },
         session.user.id,
       );
       savedId = created.id;
@@ -155,12 +163,97 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
     /* no 0012 yet, or a transient write failure: the task itself is saved */
   }
 
+  // Assignment email is best-effort and immediate; the daily cron is the
+  // guarantee. Mail failure must never turn a successful task save into an
+  // error, and the pass is idempotent through notifications.emailed_at.
+  //
+  // Do not run the global oldest-first queue here. Its backlog can contain
+  // reminders for other tasks (and other studios), which used to make a new
+  // assignment send an old task's email and leave the new rows untouched.
+  // Only the people just saved on this task are eligible; the actor keeps the
+  // existing no-self-notification rule. `taskSchema` caps the list at 25, so
+  // this pass can cover every eligible row in one query.
+  const emailRecipientIds = assigneeIds.filter((id) => id !== session.user.id);
+  if (emailRecipientIds.length) {
+    try {
+      await runEmailPass({
+        limit: 25,
+        orgId,
+        taskId: savedId,
+        kind: "assigned",
+        userIds: emailRecipientIds,
+      });
+    } catch {
+      /* no 0016/service-role configuration yet: the cron can retry later */
+    }
+  }
+
   refresh();
   /*
    * The dialog closes on `ok`, so a warning still has to travel back to the
    * person who caused it. Admins get the "only under Team 2" note here.
    */
   return { ok: true, message: teamChoice.warning ?? undefined };
+}
+
+export type FreeHoursActionResult = ActionResult & { hours?: Record<string, number> };
+
+/**
+ * Free working hours for the people selected in the assignment dialog.
+ *
+ * The window is inclusive. Only people who are actually members of this
+ * studio are queried, and the date range is capped by datesBetween so a stale
+ * or hand-crafted request cannot cause an unbounded availability read.
+ */
+export async function freeHoursBeforeDeadlineAction(
+  userIds: string[],
+  from: string,
+  to: string,
+): Promise<FreeHoursActionResult> {
+  const session = await requireAdmin();
+  if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 50) {
+    return { error: "Pick between 1 and 50 people" };
+  }
+  const ids = [...new Set(userIds)];
+  // UUIDs are the normal shape; the slightly wider safe shape also keeps
+  // local/demo fixtures usable without allowing arbitrary query fragments.
+  if (ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9-]{1,50}$/.test(id))) {
+    return { error: "Invalid person selected" };
+  }
+  if (!isISODate(from) || !isISODate(to)) return { error: "Use YYYY-MM-DD dates" };
+  if (from > to) return { error: "The start date must be on or before the due date" };
+
+  const store = getStore();
+  const orgId = session.organization.id;
+  try {
+    const members = await store.listMembers(orgId);
+    const memberIds = new Set(members.map((member) => member.userId));
+    const selected = ids.filter((id) => memberIds.has(id));
+    if (!selected.length) return { ok: true, hours: {} };
+    const dates = datesBetween(from, to);
+    if (!dates.length) return { ok: true, hours: {} };
+
+    const [states, plans, workingHours] = await Promise.all([
+      loadFreeStates(store, orgId, selected, dates),
+      store.listTaskPlans(orgId, { userIds: selected, dates }),
+      store.listWorkingHours(orgId, selected),
+    ]);
+    const hours = Object.fromEntries(
+      selected.map((userId) => [
+        userId,
+        freeHoursInWindow(
+          states[userId] ?? {},
+          plans.filter((plan) => plan.userId === userId),
+          from,
+          to,
+          hoursForWorkingHours(workingHours[userId]),
+        ),
+      ]),
+    );
+    return { ok: true, hours };
+  } catch (error) {
+    return { error: (error as Error).message || "Could not load free hours" };
+  }
 }
 
 export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
@@ -174,7 +267,7 @@ export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
   return { ok: true };
 }
 
-/** Members update their own progress / status. */
+/** Members update ordinary progress; completion goes through review. */
 export async function updateProgressAction(input: {
   taskId: string;
   progress: number;
@@ -190,23 +283,105 @@ export async function updateProgressAction(input: {
   });
   const task = tasks.find((t) => t.id === parsed.data.taskId);
   if (!task) return { error: "Task not found" };
+  if (task.status === "done") return { error: "Completed tasks are locked at 100%." };
+  if (task.status === "in_review") return { error: "This task is awaiting review. You can edit it after the review decision." };
+  const returnedAt100 =
+    task.status === "in_progress" &&
+    task.progress === 100 &&
+    task.reviewOutcome === "changes_needed" &&
+    parsed.data.progress === 100 &&
+    parsed.data.status === "in_progress";
+  if (parsed.data.status === "done" || (parsed.data.progress >= 100 && !returnedAt100)) {
+    return { error: "Send the work for review instead of marking it done." };
+  }
 
   try {
-    /*
-     * The client's status field is advisory: "done" implies 100%, and the
-     * stored status is derived from the number (0013 enforces it again), so
-     * a slider left at 40% can never be stored as pending or done.
-     */
-    const progress = parsed.data.status === "done" ? 100 : parsed.data.progress;
+    const progress = parsed.data.progress;
     await store.updateTask(session.organization.id, parsed.data.taskId, {
       progress,
-      status: statusFromProgress(progress),
-    });
+      status: returnedAt100 ? "in_progress" : statusFromProgress(progress),
+    }, session.user.id);
   } catch (error) {
     return { error: (error as Error).message };
   }
   refresh();
-  return { ok: true };
+  return { ok: true, message: "Progress saved." };
+}
+
+/** An assignee sends their current work to an owner/admin for review. */
+export async function submitTaskForReviewAction(taskId: string, progress?: number): Promise<ActionResult> {
+  const session = await requireSession();
+  if (progress !== undefined && (!Number.isInteger(progress) || progress < 0 || progress > 100)) {
+    return { error: "Progress must be a whole percentage from 0 to 100" };
+  }
+  const store = getStore();
+  const tasks = await store.listTasks(session.organization.id, {
+    onlyForUser: session.membership.userId,
+  });
+  const task = tasks.find((t) => t.id === taskId);
+  if (!task) return { error: "That task isn't assigned to you." };
+  if (task.status === "in_review") return { error: "This task is already in review." };
+  if (task.status === "done") return { error: "This task is already complete." };
+  try {
+    await store.updateTask(session.organization.id, taskId, {
+      status: "in_review",
+      ...(progress !== undefined ? { progress } : {}),
+      reviewOutcome: null,
+      reviewedAt: null,
+      reviewedBy: null,
+    }, session.user.id);
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+  refresh();
+  return { ok: true, message: "Sent for review." };
+}
+
+/** Owners/admins approve at 100% or return the same percentage to work. */
+export async function reviewTaskAction(input: {
+  taskId: string;
+  decision: "approved" | "changes_needed";
+  note?: string;
+}): Promise<ActionResult> {
+  const session = await requireAdmin();
+  const parsed = reviewTaskSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid review decision" };
+  const store = getStore();
+  const orgId = session.organization.id;
+  const tasks = await store.listTasks(orgId);
+  const task = tasks.find((t) => t.id === parsed.data.taskId);
+  if (!task) return { error: "Task not found" };
+  if (task.status !== "in_review") return { error: "Only a task in review can be reviewed." };
+  const now = new Date().toISOString();
+  try {
+    if (parsed.data.decision === "approved") {
+      await store.updateTask(orgId, task.id, {
+        status: "done",
+        progress: 100,
+        reviewOutcome: "approved",
+        reviewedAt: now,
+        reviewedBy: session.user.id,
+      }, session.user.id);
+    } else {
+      await store.updateTask(orgId, task.id, {
+        status: "in_progress",
+        progress: task.progress,
+        reviewOutcome: "changes_needed",
+        reviewedAt: now,
+        reviewedBy: session.user.id,
+      }, session.user.id);
+      if (parsed.data.note) {
+        await store.addTaskComment(orgId, task.id, session.user.id, parsed.data.note);
+      }
+    }
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+  refresh();
+  return {
+    ok: true,
+    message: parsed.data.decision === "approved" ? "Approved and completed at 100%." : "Changes needed. The task is back in progress.",
+  };
 }
 
 /** Admins can also nudge progress/status inline from the task list. */
@@ -218,16 +393,36 @@ export async function adminSetStatusAction(taskId: string, status: Task["status"
     const tasks = await store.listTasks(session.organization.id);
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return { error: "Task not found" };
-    /*
-     * Status follows progress, so a status pick has to land on a progress
-     * value that means it (see progressForStatus): Done → 100, Pending → 0,
-     * In progress → the middle, nudged off either end.
-     */
-    const progress = progressForStatus(status, task.progress);
-    await store.updateTask(session.organization.id, taskId, {
-      progress,
-      status: statusFromProgress(progress),
-    });
+    if (task.status === "done") return { error: "Completed tasks are locked at 100%." };
+    if (status === "done") {
+      if (task.status !== "in_review") {
+        return { error: "Ask the assignee to submit the work for review first." };
+      }
+      return reviewTaskAction({ taskId, decision: "approved" });
+    }
+    if (status === "in_review") {
+      return task.status === "in_review"
+        ? { ok: true }
+        : { error: "The assignee must submit this work for review." };
+    }
+    if (task.status === "in_review" && status !== "in_progress") {
+      return { error: "Use Changes needed to return a submitted task to progress." };
+    }
+    if (task.status === "in_review" && status === "in_progress") {
+      await store.updateTask(session.organization.id, taskId, {
+        status: "in_progress",
+        progress: task.progress,
+        reviewOutcome: "changes_needed",
+        reviewedAt: new Date().toISOString(),
+        reviewedBy: session.user.id,
+      }, session.user.id);
+    } else {
+      const progress = progressForStatus(status, task.progress);
+      await store.updateTask(session.organization.id, taskId, {
+        progress,
+        status: statusFromProgress(progress),
+      }, session.user.id);
+    }
   } catch (error) {
     return { error: (error as Error).message };
   }
@@ -270,10 +465,18 @@ export async function saveTaskPlanAction(input: {
   const tasks = await store.listTasks(orgId, { onlyForUser: session.membership.userId });
   const task = tasks.find((t) => t.id === input.taskId);
   if (!task) return { error: "That task isn't assigned to you." };
+  if ((task.status === "done" || task.status === "in_review") && input.blocks.length) {
+    return { error: "Completed or submitted tasks cannot be planned." };
+  }
 
   const blocks = normaliseBlocks(
     input.blocks.map((b) => ({ ...b, date: input.date, minutes: Number(b.minutes) || 0 })),
   );
+  const memberHours = await store.getWorkingHours(orgId, session.membership.userId);
+  const allowedHours = new Set(hoursForWorkingHours(memberHours));
+  if (blocks.some((block) => Array.from({ length: block.endHour - block.startHour }, (_, index) => block.startHour + index).some((hour) => !allowedHours.has(hour)))) {
+    return { error: "Plan only hours inside your configured working window. Update your working hours in Settings first." };
+  }
 
   /*
    * Deadline law (same helper the dialog paints with): hours after the task's
@@ -342,8 +545,8 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
 
   const orgId = session.organization.id;
   const members = await store.listMembers(orgId);
-  // Only people from this studio, and only freelancers can sit in a team.
-  const allowed = new Set(members.filter((m) => m.role === "member").map((m) => m.userId));
+  // Every studio role can take tasks and belong to a team.
+  const allowed = new Set(members.map((m) => m.userId));
   const memberIds = parsed.data.memberIds.filter((id) => allowed.has(id));
 
   const id = String(formData.get("id") ?? "");
@@ -372,7 +575,7 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
      * Re-settling the affected tasks here keeps the two views in agreement —
      * otherwise a task could keep pointing at a team its assignee just left.
      */
-    await settleTasksAfterTeamChange(orgId, memberIds, parsed.data.memberIds);
+    await settleTasksAfterTeamChange(orgId, memberIds, parsed.data.memberIds, session.user.id);
   } catch (error) {
     return { error: (error as Error).message };
   }
@@ -388,7 +591,7 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
  * (the assign dialog warns about those); this only fixes tasks whose team no
  * longer contains anybody on them.
  */
-async function settleTasksAfterTeamChange(orgId: string, memberIds: string[], touched: string[]) {
+async function settleTasksAfterTeamChange(orgId: string, memberIds: string[], touched: string[], actorId: string) {
   const store = getStore();
   const teams = await store.listTeams(orgId);
   const people = new Set([...memberIds, ...touched]);
@@ -403,7 +606,7 @@ async function settleTasksAfterTeamChange(orgId: string, memberIds: string[], to
     }
     const choice = resolveTaskTeam(teams, assignees, null);
     if (choice.teamId !== task.teamId) {
-      await store.updateTask(orgId, task.id, { teamId: choice.teamId });
+      await store.updateTask(orgId, task.id, { teamId: choice.teamId }, actorId);
     }
   }
 }

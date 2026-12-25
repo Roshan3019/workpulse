@@ -142,7 +142,7 @@ function form(fields) {
 (async () => {
   resetMemoryDatabase();
   const store = new MemoryStore();
-  const { saveTeamAction, saveTaskAction, updateProgressAction, adminSetStatusAction } = loadTs(
+  const { saveTeamAction, saveTaskAction, updateProgressAction, adminSetStatusAction, submitTaskForReviewAction, reviewTaskAction } = loadTs(
     "src/lib/actions/tasks.ts",
   );
   const { isNavActive } = loadTs("src/lib/nav.ts");
@@ -265,28 +265,40 @@ function form(fields) {
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
     assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
-  await checkAsync("progress100 lands done whatever status arrives", async () => {
+  await checkAsync("progress100 asks for review instead of completing directly", async () => {
     const r = await updateProgressAction({ taskId: task.id, progress: 100, status: "pending" });
-    assert(r.ok, JSON.stringify(r));
+    assert(r.error, "direct completion was accepted");
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
-    assert(task.progress === 100 && task.status === "done", `got ${task.progress}/${task.status}`);
+    assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
-  await checkAsync("a status of done still implies 100%", async () => {
+  await checkAsync("a status of done cannot bypass review", async () => {
     const r = await updateProgressAction({ taskId: task.id, progress: 40, status: "done" });
-    assert(r.ok, JSON.stringify(r));
+    assert(r.error, "done status was accepted");
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
-    assert(task.progress === 100 && task.status === "done", `got ${task.progress}/${task.status}`);
+    assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
   await checkAsync("the store refuses a contradictory write directly", async () => {
-    await store.updateTask(DEMO_ORG_ID, task.id, { progress: 40, status: "done" });
+    let denied = false;
+    try {
+      await store.updateTask(DEMO_ORG_ID, task.id, { progress: 40, status: "done" }, AARAV);
+    } catch {
+      denied = true;
+    }
+    assert(denied, "direct completion was accepted");
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
-    assert(task.progress === 40 && task.status === "in_progress", `got ${task.progress}/${task.status}`);
+    assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
-  await checkAsync("a status-only write is a preset, not a contradiction", async () => {
-    await store.updateTask(DEMO_ORG_ID, task.id, { status: "done" });
+  await checkAsync("a status-only done write cannot bypass review", async () => {
+    let denied = false;
+    try {
+      await store.updateTask(DEMO_ORG_ID, task.id, { status: "done" }, AARAV);
+    } catch {
+      denied = true;
+    }
+    assert(denied, "direct completion was accepted");
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
-    assert(task.progress === 100 && task.status === "done", `got ${task.progress}/${task.status}`);
-    await store.updateTask(DEMO_ORG_ID, task.id, { status: "pending" });
+    assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
+    await store.updateTask(DEMO_ORG_ID, task.id, { status: "pending" }, AARAV);
     task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
     assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
@@ -306,8 +318,15 @@ function form(fields) {
     assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
   });
 
-  // Creating a task through the dialog: "Done" with the slider left at 0.
-  await checkAsync("a task created as done arrives at 100/done", async () => {
+  await checkAsync("the admin status shortcut cannot complete without review", async () => {
+    const r = await adminSetStatusAction(task.id, "done");
+    assert(r.error, "direct admin completion was accepted");
+    task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
+    assert(task.progress === 0 && task.status === "pending", `got ${task.progress}/${task.status}`);
+  });
+
+  // The general assignment form starts pending; review controls own completion.
+  await checkAsync("a task created with a stale done form value starts pending", async () => {
     const r = await saveTaskAction(
       form({
         title: "Imported work",
@@ -326,10 +345,11 @@ function form(fields) {
     );
     assert(r.ok, JSON.stringify(r));
     const t = (await store.listTasks(DEMO_ORG_ID)).find((x) => x.title === "Imported work");
-    assert(t.progress === 100 && t.status === "done", `got ${t.progress}/${t.status}`);
+    assert(t.progress === 0 && t.status === "pending", `got ${t.progress}/${t.status}`);
   });
-  await checkAsync("an edit that posts progress50 + pending stores in_progress", async () => {
+  await checkAsync("a general edit preserves progress instead of bypassing review", async () => {
     const t = (await store.listTasks(DEMO_ORG_ID)).find((x) => x.title === "Imported work");
+    await store.updateTask(DEMO_ORG_ID, t.id, { progress: 50, status: "in_progress" }, OWNER);
     const r = await saveTaskAction(
       form({
         id: t.id,
@@ -350,6 +370,54 @@ function form(fields) {
     assert(r.ok, JSON.stringify(r));
     const after = (await store.listTasks(DEMO_ORG_ID)).find((x) => x.id === t.id);
     assert(after.progress === 50 && after.status === "in_progress", `got ${after.progress}/${after.status}`);
+  });
+
+  await checkAsync("a 100 percent submission enters review without completing", async () => {
+    COOKIE_STATE.userId = AARAV;
+    const r = await submitTaskForReviewAction(task.id, 100);
+    assert(r.ok, JSON.stringify(r));
+    task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
+    assert(task.status === "in_review" && task.progress === 100, `got ${task.status}/${task.progress}`);
+  });
+  await checkAsync("changes needed preserves 100 percent and adds the review note", async () => {
+    COOKIE_STATE.userId = OWNER;
+    const r = await reviewTaskAction({ taskId: task.id, decision: "changes_needed", note: "Please tighten the final page" });
+    assert(r.ok, JSON.stringify(r));
+    task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
+    assert(task.status === "in_progress" && task.progress === 100 && task.reviewOutcome === "changes_needed", JSON.stringify(task));
+    const comments = await store.listTaskComments(DEMO_ORG_ID, [task.id]);
+    assert(comments.some((comment) => comment.body === "Please tighten the final page"), "review note was not saved");
+  });
+  await checkAsync("editing returned 100 percent work preserves its review state", async () => {
+    COOKIE_STATE.userId = OWNER;
+    const r = await saveTaskAction(form({
+      id: task.id,
+      title: task.title,
+      client: task.client,
+      description: task.description ?? "",
+      estHours: String(task.estHours),
+      progress: "100",
+      status: "done",
+      priority: task.priority,
+      deadline: task.deadline ?? "",
+      startDate: task.startDate ?? "",
+      dueTime: task.dueTime ?? "",
+      teamId: task.teamId ?? "",
+      assigneeIds: [AARAV],
+    }));
+    assert(r.ok, JSON.stringify(r));
+    task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
+    assert(task.progress === 100 && task.status === "in_progress" && task.reviewOutcome === "changes_needed", JSON.stringify(task));
+  });
+  await checkAsync("resubmission clears the old decision and approval completes at 100", async () => {
+    COOKIE_STATE.userId = AARAV;
+    const submitted = await submitTaskForReviewAction(task.id);
+    assert(submitted.ok, JSON.stringify(submitted));
+    COOKIE_STATE.userId = OWNER;
+    const approved = await reviewTaskAction({ taskId: task.id, decision: "approved" });
+    assert(approved.ok, JSON.stringify(approved));
+    task = (await store.listTasks(DEMO_ORG_ID)).find((t) => t.id === task.id);
+    assert(task.status === "done" && task.progress === 100 && task.reviewOutcome === "approved", JSON.stringify(task));
   });
 
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);

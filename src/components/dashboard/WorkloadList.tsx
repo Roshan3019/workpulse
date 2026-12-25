@@ -31,7 +31,7 @@ export function WorkloadList({
       {rows.length === 0 ? (
         <EmptyState title="No freelancers yet" hint="Invite your team from Settings and they'll appear here instantly." />
       ) : (
-        <div className="divide-y divide-[#efece6]">
+        <div className="divide-y divide-[#e7eaef]">
           {rows.map((row) => {
             const label = UTILISATION_LABEL[row.state];
             const tone = UTILISATION_TONE[row.state];

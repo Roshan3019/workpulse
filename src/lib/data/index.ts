@@ -3,6 +3,7 @@ import { cache } from "react";
 import { env } from "../env";
 import { MemoryStore, resetMemoryDatabase } from "./memory";
 import { SupabaseStore } from "./supabase";
+import { createSupabaseServiceClient } from "../supabase/server";
 import type { DataStore } from "./types";
 
 export type { DataStore, TaskFilters } from "./types";
@@ -19,6 +20,16 @@ const memory = new MemoryStore();
  * read once instead of four times.
  */
 export const getStore = cache((): DataStore => (env.demoMode ? memory : new SupabaseStore()));
+
+/**
+ * Privileged store used only by server-side jobs. It is intentionally separate
+ * from getStore(): a signed-in member must never gain cross-org access merely
+ * because the notification email channel exists.
+ */
+export const getServiceStore = cache((): DataStore => {
+  if (env.demoMode) return memory;
+  return new SupabaseStore(createSupabaseServiceClient());
+});
 
 export const memoryStore = memory;
 export { resetMemoryDatabase };

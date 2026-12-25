@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Analytics } from "@vercel/analytics/next";
 import { TimeZoneSync } from "@/components/system/TimeZoneSync";
+import "@fontsource-variable/bricolage-grotesque";
+import "@fontsource-variable/instrument-sans";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -22,7 +24,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#faf9f6",
+  themeColor: "#f4f6f8",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -31,7 +33,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <TimeZoneSync />
         {children}
-        <Analytics />
+        {/*
+          Insights only exist on Vercel — self-hosted builds would request
+          /_vercel/insights/script.js and 404 it (which the e2e console
+          check rightly flags as a runtime error).
+        */}
+        {process.env.VERCEL ? <Analytics /> : null}
       </body>
     </html>
   );

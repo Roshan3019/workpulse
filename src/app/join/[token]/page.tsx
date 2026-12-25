@@ -93,7 +93,7 @@ export default async function JoinPage({
       </p>
 
       {alreadyIn ? (
-        <div className="mt-6 rounded-lg border border-line bg-[#fbfaf8] px-3.5 py-3 text-[13px] text-ink-2">
+        <div className="mt-6 rounded-lg border border-line bg-[#f7f8fa] px-3.5 py-3 text-[13px] text-ink-2">
           You&apos;re already in {link.orgName}.{" "}
           <Link href="/app" className="font-medium text-ink underline">
             Open the dashboard
@@ -101,7 +101,7 @@ export default async function JoinPage({
           .
         </div>
       ) : pending ? (
-        <div className="mt-6 rounded-lg border border-line bg-[#fbfaf8] px-3.5 py-3">
+        <div className="mt-6 rounded-lg border border-line bg-[#f7f8fa] px-3.5 py-3">
           <p className="text-[13px] font-medium text-ink">Your request is waiting</p>
           <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
             Sent {new Date(pending.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}. An
@@ -196,7 +196,7 @@ export default async function JoinPage({
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-[#faf9f6] px-4 py-10">
+    <main className="grid min-h-screen place-items-center bg-[#f4f6f8] px-4 py-10">
       <div className="w-full max-w-[440px]">
         <div className="mb-7 flex justify-center">
           <Logo href="/" />

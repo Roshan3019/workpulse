@@ -6,7 +6,7 @@ import { computeFreeSlots, teamTotals } from "@/lib/workload";
 import type { AvailabilityMap, Member } from "@/lib/types";
 
 /**
- * "Who's free this week" — one calm table: a person, a 7-day strip, a total.
+ * "Who's free this week" — one calm table: a person, a date strip, a total.
  * No heat-map legend, no nested panels: green means free, grey means not.
  */
 export function OverallSlots({
@@ -20,7 +20,7 @@ export function OverallSlots({
   dates: string[];
   title?: string;
 }) {
-  const week = dates.slice(0, 7);
+  const week = [...dates];
   const rows = computeFreeSlots(members, availability, week);
   const { total, most, unset } = teamTotals(rows);
   const today = todayISO();
@@ -28,9 +28,9 @@ export function OverallSlots({
   return (
     <Section
       title={title}
-      subtitle={`Free hours for the next 7 days · ${shortDate(week[0])} – ${shortDate(week[week.length - 1])}`}
+      subtitle={`Free hours for the next ${week.length} days · ${shortDate(week[0])} – ${shortDate(week[week.length - 1])}`}
       action={
-        <Link href="/app/availability" className="btn-outline btn-sm">
+        <Link href="/app/planner#calendar" className="btn-outline btn-sm">
           Open calendar
         </Link>
       }
@@ -43,7 +43,7 @@ export function OverallSlots({
       ) : (
         <>
           {/* one-line summary instead of three big tiles */}
-          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-[#fbfaf8] px-3.5 py-2.5 text-[12.5px] text-muted">
+          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-[#f7f8fa] px-3.5 py-2.5 text-[12.5px] text-muted">
             <span>
               <b className="text-[15px] font-semibold tabular-nums text-ink">{total}h</b> free across the team
             </span>
@@ -84,14 +84,14 @@ export function OverallSlots({
                     );
                   })}
                   <th className="px-2 py-2 text-right text-[10.5px] font-medium tracking-[.06em] text-faint uppercase">
-                    Week
+                    Total
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.member.id}>
-                    <td className="sticky left-0 z-10 border-t border-[#efece6] bg-white py-2.5 pr-2">
+                    <td className="sticky left-0 z-10 border-t border-[#e7eaef] bg-white py-2.5 pr-2">
                       <div className="flex items-center gap-2">
                         <Avatar
                           id={row.member.userId}
@@ -109,7 +109,7 @@ export function OverallSlots({
                       </div>
                     </td>
                     {row.perDay.map((hours, i) => (
-                      <td key={week[i]} className="border-t border-[#efece6] px-1 py-2.5 text-center">
+                      <td key={week[i]} className="border-t border-[#e7eaef] px-1 py-2.5 text-center">
                         {hours > 0 ? (
                           <span className="inline-block min-w-[38px] rounded-md bg-ok-soft px-1.5 py-1 text-[11.5px] font-medium tabular-nums text-[#2f6b4a]">
                             {hours}h
@@ -121,7 +121,7 @@ export function OverallSlots({
                         )}
                       </td>
                     ))}
-                    <td className="border-t border-[#efece6] px-2 py-2.5 text-right text-[12.5px] font-medium tabular-nums">
+                    <td className="border-t border-[#e7eaef] px-2 py-2.5 text-right text-[12.5px] font-medium tabular-nums">
                       {row.total}h
                     </td>
                   </tr>
@@ -130,31 +130,6 @@ export function OverallSlots({
             </table>
           </div>
 
-          {/* exact ranges: plain chips, one line per person */}
-          <div className="mt-4 space-y-2.5">
-            {rows.map((row) => (
-              <div key={row.member.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                {/* Full names now, not first names, so the gutter is a little wider. */}
-                <span className="w-[132px] shrink-0 truncate text-[12.5px] font-medium text-ink-2">
-                  {displayName(row.member.profile.fullName)}
-                </span>
-                {row.rangesByDay.every((d) => !d.hours.length) ? (
-                  <span className="text-[12px] text-faint">No free hours marked this week</span>
-                ) : (
-                  row.rangesByDay
-                    .filter((day) => day.hours.length)
-                    .map((day) => (
-                      <span
-                        key={day.date}
-                        className="rounded-full border border-[#d8e9de] bg-ok-soft px-2 py-0.5 text-[11.5px] font-semibold text-[#2f6b4a]"
-                      >
-                        {dayLabel(day.date)} · {day.text}
-                      </span>
-                    ))
-                )}
-              </div>
-            ))}
-          </div>
         </>
       )}
     </Section>

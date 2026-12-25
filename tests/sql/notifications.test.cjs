@@ -35,6 +35,7 @@ const STRANGER = "44444444-4444-4444-8444-444444444444";
 const ORG = "55555555-5555-4555-8555-555555555555";
 const TASK = "88888888-8888-4888-8888-888888888888";
 const TASK_2 = "99999999-9999-4999-8999-999999999999";
+const TASK_3 = "abcdefab-cdef-4abc-8abc-abcdefabcdef";
 
 const isoDay = (offsetDays) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 const TOMORROW = isoDay(1);
@@ -128,7 +129,8 @@ async function countNotices(db, where = "", params = []) {
       ('${ORG}', '${OTHER_MEMBER}', 'member');
     insert into public.tasks (id, org_id, title, client, assignee_id, est_hours, deadline, due_time)
       values ('${TASK}',   '${ORG}', 'Landing page', 'Qween', '${MEMBER}', 8,  '${TOMORROW}',  '18:00'),
-             ('${TASK_2}', '${ORG}', 'Far away',     'Qween', '${MEMBER}', 4,  '${IN_A_MONTH}', '18:00');
+             ('${TASK_2}', '${ORG}', 'Far away',     'Qween', '${MEMBER}', 4,  '${IN_A_MONTH}', '18:00'),
+             ('${TASK_3}', '${ORG}', 'Other task',   'Qween', '${MEMBER}', 4,  '${TOMORROW}',  '18:00');
     insert into public.task_assignees (task_id, user_id, org_id, position) values
       ('${TASK}', '${MEMBER}',       '${ORG}', 0),
       ('${TASK}', '${OTHER_MEMBER}', '${ORG}', 1);
@@ -203,6 +205,17 @@ async function countNotices(db, where = "", params = []) {
   );
   check("no reminder can be minted for a task due next month", farFuture.denied, farFuture.detail);
 
+  const wrongTask = await expectDenied(() =>
+    insertNotice(db, {
+      user: OTHER_MEMBER,
+      kind: "due_soon",
+      task: TASK_3, // OTHER_MEMBER is an assignee on TASK, but not on this task
+      key: `due_soon:${TASK_3}:${OTHER_MEMBER}:${TOMORROW}`,
+    }),
+  );
+  check("an assignee row on another task does not authorize a reminder", wrongTask.denied, wrongTask.detail);
+  check("the cross-task reminder was not written", (await countNotices(db)) === 1);
+
   const spoofAssigned = await expectDenied(() =>
     insertNotice(db, { user: OTHER_MEMBER, actor: MEMBER, kind: "assigned", task: TASK, key: `assigned:${TASK}:${OTHER_MEMBER}` }),
   );
@@ -239,6 +252,17 @@ async function countNotices(db, where = "", params = []) {
     insertNotice(db, { user: STRANGER, actor: OWNER, kind: "assigned", task: TASK, key: `assigned:${TASK}:${STRANGER}` }),
   );
   check("an assignment cannot go to somebody outside the studio", toOutsider.denied, toOutsider.detail);
+
+  const wrongTaskAssignment = await expectDenied(() =>
+    insertNotice(db, {
+      user: OTHER_MEMBER,
+      actor: OWNER,
+      kind: "assigned",
+      task: TASK_3,
+      key: `assigned:${TASK_3}:${OTHER_MEMBER}`,
+    }),
+  );
+  check("an assignee row on another task does not authorize an assignment", wrongTaskAssignment.denied, wrongTaskAssignment.detail);
 
   /* ---- D. read your own, acknowledge your own -------------------------- */
   await asUser(db, MEMBER);

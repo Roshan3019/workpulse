@@ -18,9 +18,6 @@ export type ActionResult = { error?: string; ok?: boolean; message?: string };
  */
 export async function saveWeeklyDefaultAction(week: WeeklyDefault | null): Promise<ActionResult> {
   const session = await requireSession();
-  if (session.membership.role !== "member") {
-    return { error: "Availability is only tracked for members." };
-  }
 
   try {
     await getStore().setWeeklyDefault(

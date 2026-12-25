@@ -2,12 +2,18 @@ import type {
   AppNotification,
   AvailabilityMap,
   AvailabilityStates,
+  Holiday,
+  LeaveRequest,
+  TaskComment,
+  TaskDeliveryLink,
+  WorkingHours,
   Invite,
   JoinLink,
   JoinRequest,
   Member,
   Membership,
   MyJoinRequest,
+  NotificationKind,
   Organization,
   OrgRole,
   PlanTier,
@@ -17,6 +23,7 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
 import { nextDates, todayISO } from "../dates";
 import { hoursFromStates, statesFromHours } from "../availability";
@@ -59,6 +66,23 @@ export interface TaskPlanFilters {
   dates?: string[];
 }
 
+export interface LeaveFilters {
+  userId?: string;
+  status?: LeaveRequest["status"] | "all";
+  dates?: string[];
+}
+
+export interface TimeOffInput {
+  startDate: string;
+  endDate: string;
+  note?: string | null;
+}
+
+export interface HolidayInput {
+  date: string;
+  name: string;
+}
+
 /**
  * Repository contract. Two implementations:
  *  - memory.ts   (demo mode, no backend required)
@@ -81,12 +105,30 @@ export interface DataStore {
   updateMemberRole(orgId: string, membershipId: string, role: OrgRole): Promise<void>;
   updateMemberCapacity(orgId: string, membershipId: string, capacity: number): Promise<void>;
   removeMember(orgId: string, membershipId: string): Promise<void>;
+  /** Update the signed-in member's global profile after verifying org membership. */
+  updateProfile(
+    orgId: string,
+    userId: string,
+    patch: { fullName?: string; avatarUrl?: string | null },
+  ): Promise<Profile>;
 
   // tasks ------------------------------------------------------------------
   listTasks(orgId: string, filters?: TaskFilters): Promise<Task[]>;
   createTask(orgId: string, input: Omit<Task, "id" | "orgId" | "createdAt">, actorId: string): Promise<Task>;
-  updateTask(orgId: string, taskId: string, patch: Partial<Task>): Promise<void>;
+  /** actorId is the signed-in member; Postgres uses auth.uid() for the same check. */
+  updateTask(orgId: string, taskId: string, patch: Partial<Task>, actorId: string): Promise<void>;
   deleteTask(orgId: string, taskId: string): Promise<void>;
+
+  // task comments and delivery links (org-visible within the studio) --------
+  listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]>;
+  addTaskComment(orgId: string, taskId: string, authorId: string, body: string): Promise<TaskComment>;
+  listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]>;
+  addTaskDeliveryLink(
+    orgId: string,
+    taskId: string,
+    createdBy: string,
+    input: { url: string; label?: string | null },
+  ): Promise<TaskDeliveryLink>;
 
   // teams ------------------------------------------------------------------
   listTeams(orgId: string): Promise<Team[]>;
@@ -106,6 +148,22 @@ export interface DataStore {
   getAvailabilityStates(orgId: string, userIds: string[], dates: string[]): Promise<Record<string, AvailabilityStates>>;
   /** Persist one day of tri-state availability. Empty map deletes the row. */
   saveAvailabilityStates(orgId: string, userId: string, date: string, states: Record<number, SlotState>): Promise<void>;
+
+  // leave, holidays and each member's working window ------------------------
+  listLeaveRequests(orgId: string, filters?: LeaveFilters): Promise<LeaveRequest[]>;
+  requestLeave(orgId: string, userId: string, input: TimeOffInput): Promise<LeaveRequest>;
+  reviewLeaveRequest(
+    orgId: string,
+    requestId: string,
+    decision: "approved" | "rejected",
+    actorId: string,
+  ): Promise<void>;
+  listHolidays(orgId: string, dates?: string[]): Promise<Holiday[]>;
+  createHoliday(orgId: string, actorId: string, input: HolidayInput): Promise<Holiday>;
+  deleteHoliday(orgId: string, holidayId: string, actorId: string): Promise<void>;
+  getWorkingHours(orgId: string, userId: string): Promise<WorkingHours>;
+  listWorkingHours(orgId: string, userIds: string[]): Promise<Record<string, WorkingHours>>;
+  setWorkingHours(orgId: string, userId: string, input: Omit<WorkingHours, "configured">): Promise<void>;
 
   // invites ----------------------------------------------------------------
   listInvites(orgId: string): Promise<Invite[]>;
@@ -127,6 +185,12 @@ export interface DataStore {
   requestToJoin(token: string, userId: string, note?: string | null): Promise<{ orgId: string; alreadyPending: boolean }>;
   /** Admin inbox. `pending` only, oldest first. */
   listJoinRequests(orgId: string): Promise<JoinRequest[]>;
+
+  // week confirmations (item 25) ------------------------------------------
+  /** Everyone's confirmation for one week — the unconfirmed badge's source. */
+  listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]>;
+  /** Confirm (or re-confirm — the timestamp overwrites; one row per person/week). */
+  upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm>;
   /** Approve: creates the membership as a member. Returns the userId admitted. */
   approveJoinRequest(orgId: string, requestId: string): Promise<void>;
   declineJoinRequest(orgId: string, requestId: string): Promise<void>;
@@ -189,6 +253,56 @@ export interface DataStore {
   listNotifications(orgId: string, userId: string, limit?: number): Promise<AppNotification[]>;
   /** Mark some — or, with ids omitted, all — of one person's rows read. */
   markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void>;
+  /**
+   * The email queue: un-emailed notification rows, oldest first, minus the
+   * ones that already used up their retries. Empty when 0016 is not applied
+   * (an empty queue, not a crash — the same contract as the bell).
+   *
+   * Save-time delivery supplies filters so one assignment cannot drain or
+   * send somebody else's backlog. An empty `userIds` array means no recipients,
+   * not an unfiltered query.
+   */
+  listPendingEmails(limit?: number, filters?: PendingEmailFilters): Promise<PendingEmailRow[]>;
+  /**
+   * Record one delivery attempt: `ok` sets `emailed_at` (the row leaves the
+   * queue for good); a failure bumps `email_attempts` from the value the
+   * caller read, so the give-up bound stays consistent without a read-modify
+   * race.
+   */
+  markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void>;
+  /** Every organisation id — the cron's sweep list. */
+  listOrgIds(): Promise<string[]>;
+}
+
+/**
+ * Delivery budget for the notification email channel (item 8). A rejected
+ * address stops being retried after this many failures; the partial index in
+ * migration 0016 uses the same number, so change both together.
+ */
+export const MAX_EMAIL_ATTEMPTS = 5;
+
+/** Optional restrictions for one email pass. */
+export interface PendingEmailFilters {
+  orgId?: string;
+  taskId?: string;
+  kind?: NotificationKind;
+  userIds?: string[];
+}
+
+/** One row of the email queue — just enough for the runner to resolve. */
+export interface PendingEmailRow {
+  id: string;
+  orgId: string;
+  /** The recipient. */
+  userId: string;
+  /** The assigning admin; null for deadline reminders. */
+  actorId: string | null;
+  kind: NotificationKind;
+  taskId: string;
+  /** The row's idempotency key; reminders also carry the task deadline. */
+  dedupeKey: string;
+  /** Failures so far (0016's `email_attempts`). */
+  attempts: number;
 }
 
 /* ==========================================================================
@@ -262,10 +376,18 @@ export interface MemoryDatabase {
   invites: (Invite & { orgId: string })[];
   joinLinks: Record<string, JoinLink & { orgName: string }>;
   joinRequests: JoinRequest[];
+  /** Item 25: "Confirm my week" rows. */
+  weekConfirms: WeekConfirm[];
   /** key: `${orgId}:${userId}` */
   weeklyDefaults: Record<string, WeeklyDefault>;
   /** One entry per planned block; see `setTaskPlan` for the shape. */
   taskPlans: TaskPlan[];
+  leaveRequests: LeaveRequest[];
+  holidays: Holiday[];
+  /** key: `${orgId}:${userId}` — only explicitly configured windows. */
+  workingHours: Record<string, WorkingHours>;
+  taskComments: TaskComment[];
+  taskDeliveryLinks: TaskDeliveryLink[];
   /** The demo inbox; keyed the same way the real table is (dedupe_key). */
   notifications: AppNotification[];
   demoUsers: (Profile & { role: OrgRole; capacity: number })[];
@@ -434,6 +556,30 @@ export function seedMemory(): MemoryDatabase {
     // Seeded so the share flow is demoable without creating one first.
     weeklyDefaults: {},
     taskPlans,
+    leaveRequests: [],
+    holidays: [],
+    workingHours: {},
+    taskComments: [
+      {
+        id: "comment-t1-welcome",
+        orgId: org.id,
+        taskId: "t1",
+        authorId: U.aarav,
+        body: "The first two page directions are ready for review.",
+        createdAt: now,
+      },
+    ],
+    taskDeliveryLinks: [
+      {
+        id: "link-t1-brief",
+        orgId: org.id,
+        taskId: "t1",
+        url: "https://example.com/workpulse-brief",
+        label: "Client brief",
+        createdBy: U.aarav,
+        createdAt: now,
+      },
+    ],
     notifications: [],
     joinLinks: {
       [org.id]: {
@@ -445,6 +591,7 @@ export function seedMemory(): MemoryDatabase {
       },
     },
     joinRequests: [],
+    weekConfirms: [],
     demoUsers: DEMO_USERS,
   };
 }

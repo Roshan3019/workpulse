@@ -12,6 +12,8 @@ import { env } from "@/lib/env";
 import { describeDelivery } from "@/lib/invite-mailer";
 import { requireSession } from "@/lib/session";
 import { isAdminRole } from "@/lib/types";
+import { ProfileEditor, PasswordEditor, WorkingHoursEditor } from "@/components/settings/PersonalSettings";
+import { TimeOffPanel } from "@/components/settings/TimeOffPanel";
 
 export const metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
@@ -23,11 +25,14 @@ export default async function SettingsPage() {
   const admin = isAdminRole(session.membership.role);
   const owner = session.membership.role === "owner";
 
-  const [members, invites, joinLink, joinRequests] = await Promise.all([
+  const [members, invites, joinLink, joinRequests, leaveRequests, holidays, workingHours] = await Promise.all([
     orgMembers(orgId),
     admin ? store.listInvites(orgId) : Promise.resolve([]),
     admin ? store.getJoinLink(orgId) : Promise.resolve(null),
     admin ? store.listJoinRequests(orgId) : Promise.resolve([]),
+    store.listLeaveRequests(orgId),
+    store.listHolidays(orgId),
+    store.getWorkingHours(orgId, session.membership.userId),
   ]);
 
   return (
@@ -86,11 +91,11 @@ export default async function SettingsPage() {
       ) : (
         <Section title="Workspace" subtitle="Your team details. Ask an admin if something needs changing.">
           <dl className="grid gap-3 sm:grid-cols-2">
-            <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
+            <div className="min-w-0 rounded-xl border border-line bg-[#f7f8fa] px-4 py-3">
               <dt className="label">Team</dt>
               <dd className="mt-1 text-[14px] font-bold">{session.organization.name}</dd>
             </div>
-            <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
+            <div className="min-w-0 rounded-xl border border-line bg-[#f7f8fa] px-4 py-3">
               <dt className="label">Plan</dt>
               <dd className="mt-1 text-[14px] font-bold capitalize">
                 {session.organization.plan} · {members.length}/{session.organization.seatLimit} seats
@@ -103,28 +108,17 @@ export default async function SettingsPage() {
         </Section>
       )}
 
-      <Section title="Account" subtitle="Your personal details in this workspace.">
-        <dl className="grid gap-3 sm:grid-cols-2">
-          <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
-            <dt className="label">Name</dt>
-            <dd className="mt-1 text-[14px] font-bold">{session.user.fullName ?? "—"}</dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
-            <dt className="label">Email</dt>
-            <dd className="mt-1 truncate text-[14px] font-bold">{session.user.email}</dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
-            <dt className="label">Role</dt>
-            <dd className="mt-1 text-[14px] font-bold capitalize">{session.membership.role}</dd>
-          </div>
-          <div className="min-w-0 rounded-xl border border-line bg-[#fbfaf8] px-4 py-3">
-            <dt className="label">Weekly capacity</dt>
-            <dd className="mt-1 text-[14px] font-bold">{session.membership.capacity}h</dd>
-          </div>
-        </dl>
-        <p className="mt-3 text-[12px] text-faint">
-          Profile editing and password changes are handled by Supabase Auth (email links) once connected.
-        </p>
+      <Section title="Your profile" subtitle="Edit your name and photo. Your email and workspace role stay unchanged.">
+        <ProfileEditor name={session.user.fullName} email={session.user.email} avatarUrl={session.user.avatarUrl} />
+        <PasswordEditor />
+      </Section>
+
+      <Section title="Working hours" subtitle="Set your own window in your timezone. Evening hours are supported; overnight windows are not.">
+        <WorkingHoursEditor initial={workingHours} />
+      </Section>
+
+      <Section title="Leave & holidays" subtitle="Full-day leave is reviewed by owners and admins. Approved time off appears as busy without changing task plans.">
+        <TimeOffPanel leaveRequests={leaveRequests} holidays={holidays} members={members} currentUserId={session.user.id} canReview={admin} />
       </Section>
     </div>
   );

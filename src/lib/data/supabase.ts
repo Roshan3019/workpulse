@@ -4,10 +4,16 @@ import { hoursFromStates, normaliseStates, normaliseWeeklyDefault } from "../ava
 import { busyStatesForPlans, normaliseBlocks } from "../plans";
 import { assignedKey, reminderPlan } from "../notifications";
 import { assigneesOf, statusFromProgress } from "../types";
+import { DEFAULT_WORKING_HOURS, normaliseWorkingHours } from "../working-hours";
 import type {
   AppNotification,
   AvailabilityMap,
   AvailabilityStates,
+  Holiday,
+  LeaveRequest,
+  TaskComment,
+  TaskDeliveryLink,
+  WorkingHours,
   Invite,
   JoinLink,
   JoinRequest,
@@ -23,13 +29,20 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
+import { MAX_EMAIL_ATTEMPTS } from "./types";
 import type {
   DataStore,
+  HolidayInput,
   InviteLookup,
+  LeaveFilters,
+  PendingEmailFilters,
+  PendingEmailRow,
   PlanBlockInput,
   TaskFilters,
   TaskPlanFilters,
+  TimeOffInput,
 } from "./types";
 
 /* ----------------------------- row mappers ------------------------------ */
@@ -79,6 +92,9 @@ const taskFromRow = (r: Row): Task => ({
   startDate: r.start_date ?? null,
   dueTime: r.due_time ? String(r.due_time).slice(0, 5) : null,
   teamId: r.team_id ?? null,
+  reviewOutcome: r.review_outcome ?? null,
+  reviewedAt: r.reviewed_at ?? null,
+  reviewedBy: r.reviewed_by ?? null,
   createdAt: r.created_at,
 });
 
@@ -173,8 +189,16 @@ function fail(error: { message: string } | null, context: string): void {
 export class SupabaseStore implements DataStore {
   readonly kind = "supabase" as const;
 
+  /**
+   * The normal store uses the request's cookie-bound client. The cron and the
+   * server-side email runner inject a service-role client instead: member RLS
+   * deliberately cannot read other people's notification rows or update the
+   * email delivery columns.
+   */
+  constructor(private readonly client?: Awaited<ReturnType<typeof createSupabaseServerClient>>) {}
+
   private async sb() {
-    return createSupabaseServerClient();
+    return this.client ?? createSupabaseServerClient();
   }
 
   async getOrg(orgId: string): Promise<Organization | null> {
@@ -258,17 +282,31 @@ export class SupabaseStore implements DataStore {
     return data ? membershipFromRow(data) : null;
   }
 
+  async updateProfile(
+    orgId: string,
+    userId: string,
+    patch: { fullName?: string; avatarUrl?: string | null },
+  ): Promise<Profile> {
+    const sb = await this.sb();
+    const { data, error } = await sb.rpc("update_profile_details", {
+      target_org: orgId,
+      patch: {
+        ...(patch.fullName !== undefined ? { full_name: patch.fullName } : {}),
+        ...(patch.avatarUrl !== undefined ? { avatar_url: patch.avatarUrl } : {}),
+      },
+    });
+    fail(error, "update profile");
+    const row = (Array.isArray(data) ? data[0] : data) as Row | null;
+    if (!row || row.id !== userId) throw new Error("Profile not found");
+    return profileFromRow(row);
+  }
+
   async updateMemberRole(orgId: string, membershipId: string, role: OrgRole): Promise<void> {
     const sb = await this.sb();
     const { error } = await sb.from("memberships").update({ role }).eq("id", membershipId).eq("org_id", orgId);
     fail(error, "update role");
-    if (role !== "member") {
-      // Admins and owners do not hold availability.
-      await sb.from("availability").delete().eq("org_id", orgId).eq(
-        "user_id",
-        (await sb.from("memberships").select("user_id").eq("id", membershipId).single()).data?.user_id ?? "",
-      );
-    }
+    // Role changes never delete availability: owners/admins use the same
+    // self-service calendar as members.
   }
 
   async updateMemberCapacity(orgId: string, membershipId: string, capacity: number): Promise<void> {
@@ -305,7 +343,7 @@ export class SupabaseStore implements DataStore {
     if (person) {
       const [led, joined] = await Promise.all([
         sb.from("tasks").select("id").eq("org_id", orgId).eq("assignee_id", person),
-        sb.from("task_assignees").select("task_id").eq("user_id", person),
+        sb.from("task_assignees").select("task_id").eq("org_id", orgId).eq("user_id", person),
       ]);
       fail(led.error, "load tasks");
       /*
@@ -420,6 +458,7 @@ export class SupabaseStore implements DataStore {
     const created = await sb
       .from("tasks")
       .select("*, task_assignees(user_id, position)")
+      .eq("org_id", orgId)
       .eq("id", (data as Row).id as string)
       .single();
     return taskFromRow((created.data ?? data) as Row);
@@ -433,7 +472,7 @@ export class SupabaseStore implements DataStore {
     const sb = await this.sb();
     const clean = [...new Set(userIds.filter(Boolean))];
     if (!clean.length) return;
-    const { error: clearError } = await sb.from("task_assignees").delete().eq("task_id", taskId);
+    const { error: clearError } = await sb.from("task_assignees").delete().eq("org_id", orgId).eq("task_id", taskId);
     if (isMissingTable(clearError)) return; // 0010 not applied: lead-only rows are fine
     fail(clearError, "clear assignments");
     const { error } = await sb.from("task_assignees").insert(
@@ -443,7 +482,7 @@ export class SupabaseStore implements DataStore {
     fail(error, "save assignments");
   }
 
-  async updateTask(orgId: string, taskId: string, patch: Partial<Task>): Promise<void> {
+  async updateTask(orgId: string, taskId: string, patch: Partial<Task>, _actorId: string): Promise<void> {
     const sb = await this.sb();
     const update: Row = {};
     if (patch.title !== undefined) update.title = patch.title;
@@ -452,16 +491,36 @@ export class SupabaseStore implements DataStore {
     if (patch.assigneeId !== undefined) update.assignee_id = patch.assigneeId;
     if (patch.estHours !== undefined) update.est_hours = patch.estHours;
     /*
-     * One rule, the same the database enforces in0013: status follows
-     * progress. When both arrive, progress wins; a status-only write is
-     * left for the trigger to derive (it can read the stored progress).
+     * Explicit workflow statuses must reach Postgres unchanged. In particular,
+     * never rewrite `status: done` to `statusFromProgress(40)`: that would hide
+     * an invalid direct-completion request from the 0017 guard. Ordinary
+     * progress still uses the legacy mapping, while review transitions keep
+     * their explicit status and percentage.
      */
-    if (patch.progress !== undefined) {
+    if (patch.status === "in_review") {
+      update.status = "in_review";
+      if (patch.progress !== undefined) update.progress = patch.progress;
+    } else if (patch.status === "done") {
+      update.status = "done";
+      if (patch.reviewOutcome === "approved") update.progress = 100;
+      else if (patch.progress !== undefined) update.progress = patch.progress;
+    } else if (patch.reviewOutcome === "changes_needed") {
+      if (patch.progress !== undefined) update.progress = patch.progress;
+      update.status = "in_progress";
+    } else if (patch.status === "in_progress" && patch.progress === 100) {
+      // Only a task returned by Changes needed can remain at 100% in progress;
+      // 0017's trigger and update guard reject this shortcut on other rows.
+      update.status = "in_progress";
+      update.progress = 100;
+    } else if (patch.progress !== undefined) {
       update.progress = patch.progress;
       update.status = statusFromProgress(patch.progress);
     } else if (patch.status !== undefined) {
       update.status = patch.status;
     }
+    if (patch.reviewOutcome !== undefined) update.review_outcome = patch.reviewOutcome;
+    if (patch.reviewedAt !== undefined) update.reviewed_at = patch.reviewedAt;
+    if (patch.reviewedBy !== undefined) update.reviewed_by = patch.reviewedBy;
     if (patch.priority !== undefined) update.priority = patch.priority;
     if (patch.deadline !== undefined) update.deadline = patch.deadline;
     if (patch.startDate !== undefined) update.start_date = patch.startDate;
@@ -479,6 +538,83 @@ export class SupabaseStore implements DataStore {
     const sb = await this.sb();
     const { error } = await sb.from("tasks").delete().eq("id", taskId).eq("org_id", orgId);
     fail(error, "delete task");
+  }
+
+  /* --------------------- task comments and links ------------------------ */
+
+  async listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]> {
+    if (taskIds && !taskIds.length) return [];
+    const sb = await this.sb();
+    let query = sb.from("task_comments").select("*").eq("org_id", orgId).order("created_at", { ascending: true });
+    if (taskIds) query = query.in("task_id", taskIds);
+    const { data, error } = await query;
+    if (isMissingTable(error) || isMissingSchema(error)) return [];
+    fail(error, "load task comments");
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      taskId: r.task_id,
+      authorId: r.author_id,
+      body: r.body,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async addTaskComment(orgId: string, taskId: string, authorId: string, body: string): Promise<TaskComment> {
+    const sb = await this.sb();
+    const clean = body.trim();
+    if (!clean) throw new Error("Write a comment first");
+    const { data, error } = await sb
+      .from("task_comments")
+      .insert({ org_id: orgId, task_id: taskId, author_id: authorId, body: clean })
+      .select("*")
+      .single();
+    fail(error, "add task comment");
+    const r = data as Row;
+    return { id: r.id, orgId: r.org_id, taskId: r.task_id, authorId: r.author_id, body: r.body, createdAt: r.created_at };
+  }
+
+  async listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]> {
+    if (taskIds && !taskIds.length) return [];
+    const sb = await this.sb();
+    let query = sb.from("task_delivery_links").select("*").eq("org_id", orgId).order("created_at", { ascending: false });
+    if (taskIds) query = query.in("task_id", taskIds);
+    const { data, error } = await query;
+    if (isMissingTable(error) || isMissingSchema(error)) return [];
+    fail(error, "load delivery links");
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      taskId: r.task_id,
+      url: r.url,
+      label: r.label ?? null,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async addTaskDeliveryLink(
+    orgId: string,
+    taskId: string,
+    createdBy: string,
+    input: { url: string; label?: string | null },
+  ): Promise<TaskDeliveryLink> {
+    let url: URL;
+    try {
+      url = new URL(input.url);
+    } catch {
+      throw new Error("Enter a complete http(s) link");
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Links must use http or https");
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("task_delivery_links")
+      .insert({ org_id: orgId, task_id: taskId, created_by: createdBy, url: url.toString(), label: input.label?.trim() || null })
+      .select("*")
+      .single();
+    fail(error, "add delivery link");
+    const r = data as Row;
+    return { id: r.id, orgId: r.org_id, taskId: r.task_id, url: r.url, label: r.label ?? null, createdBy: r.created_by, createdAt: r.created_at };
   }
 
   async getAvailability(
@@ -702,6 +838,176 @@ export class SupabaseStore implements DataStore {
     fail(error, "save availability");
   }
 
+  /* --------------------- leave, holidays and hours ---------------------- */
+
+  async listLeaveRequests(orgId: string, filters: LeaveFilters = {}): Promise<LeaveRequest[]> {
+    const sb = await this.sb();
+    let query = sb.from("leave_requests").select("*").eq("org_id", orgId).order("created_at", { ascending: false });
+    if (filters.userId) query = query.eq("user_id", filters.userId);
+    if (filters.status && filters.status !== "all") query = query.eq("status", filters.status);
+    const dates = filters.dates ? [...filters.dates].sort() : [];
+    if (dates[0] && dates.at(-1)) {
+      query = query.lte("start_date", dates.at(-1)!).gte("end_date", dates[0]);
+    }
+    const { data, error } = await query;
+    if (isMissingTable(error) || isMissingSchema(error)) return [];
+    fail(error, "load leave requests");
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      note: r.note ?? null,
+      status: r.status,
+      reviewedBy: r.reviewed_by ?? null,
+      reviewedAt: r.reviewed_at ?? null,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async requestLeave(orgId: string, userId: string, input: TimeOffInput): Promise<LeaveRequest> {
+    if (input.startDate > input.endDate) throw new Error("The start date must be on or before the end date");
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("leave_requests")
+      .insert({
+        org_id: orgId,
+        user_id: userId,
+        start_date: input.startDate,
+        end_date: input.endDate,
+        note: input.note?.trim() || null,
+      })
+      .select("*")
+      .single();
+    fail(error, "request leave");
+    const r = data as Row;
+    return {
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      startDate: r.start_date,
+      endDate: r.end_date,
+      note: r.note ?? null,
+      status: r.status,
+      reviewedBy: r.reviewed_by ?? null,
+      reviewedAt: r.reviewed_at ?? null,
+      createdAt: r.created_at,
+    };
+  }
+
+  async reviewLeaveRequest(
+    orgId: string,
+    requestId: string,
+    decision: "approved" | "rejected",
+    actorId: string,
+  ): Promise<void> {
+    const sb = await this.sb();
+    const { error } = await sb
+      .from("leave_requests")
+      .update({ status: decision, reviewed_by: actorId, reviewed_at: new Date().toISOString() })
+      .eq("org_id", orgId)
+      .eq("id", requestId)
+      .eq("status", "pending");
+    fail(error, "review leave");
+  }
+
+  async listHolidays(orgId: string, dates?: string[]): Promise<Holiday[]> {
+    if (dates && !dates.length) return [];
+    const sb = await this.sb();
+    let query = sb.from("holidays").select("*").eq("org_id", orgId).order("holiday_date", { ascending: true });
+    if (dates) query = query.in("holiday_date", dates);
+    const { data, error } = await query;
+    if (isMissingTable(error) || isMissingSchema(error)) return [];
+    fail(error, "load holidays");
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      date: r.holiday_date,
+      name: r.name,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+    }));
+  }
+
+  async createHoliday(orgId: string, actorId: string, input: HolidayInput): Promise<Holiday> {
+    const name = input.name.trim();
+    if (!name) throw new Error("Give the holiday a name");
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("holidays")
+      .insert({ org_id: orgId, holiday_date: input.date, name, created_by: actorId })
+      .select("*")
+      .single();
+    fail(error, "add holiday");
+    const r = data as Row;
+    return { id: r.id, orgId: r.org_id, date: r.holiday_date, name: r.name, createdBy: r.created_by, createdAt: r.created_at };
+  }
+
+  async deleteHoliday(orgId: string, holidayId: string, _actorId: string): Promise<void> {
+    const sb = await this.sb();
+    const { error } = await sb.from("holidays").delete().eq("org_id", orgId).eq("id", holidayId);
+    fail(error, "remove holiday");
+  }
+
+  async getWorkingHours(orgId: string, userId: string): Promise<WorkingHours> {
+    const all = await this.listWorkingHours(orgId, [userId]);
+    return all[userId] ?? { ...DEFAULT_WORKING_HOURS };
+  }
+
+  async listWorkingHours(orgId: string, userIds: string[]): Promise<Record<string, WorkingHours>> {
+    if (!userIds.length) return {};
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("working_hours")
+      .select("user_id, start_hour, end_hour, time_zone")
+      .eq("org_id", orgId)
+      .in("user_id", userIds);
+    if (isMissingTable(error) || isMissingSchema(error)) return {};
+    fail(error, "load working hours");
+    const out: Record<string, WorkingHours> = {};
+    for (const row of (data ?? []) as Row[]) {
+      out[row.user_id] = normaliseWorkingHours({
+        startHour: Number(row.start_hour),
+        endHour: Number(row.end_hour),
+        timeZone: row.time_zone ?? null,
+        configured: true,
+      });
+    }
+    return out;
+  }
+
+  async setWorkingHours(
+    orgId: string,
+    userId: string,
+    input: Omit<WorkingHours, "configured">,
+  ): Promise<void> {
+    if (
+      !Number.isInteger(input.startHour) ||
+      !Number.isInteger(input.endHour) ||
+      input.startHour < 0 ||
+      input.startHour > 23 ||
+      input.endHour < 1 ||
+      input.endHour > 24 ||
+      input.endHour <= input.startHour
+    ) {
+      throw new Error("Working hours must be a non-overnight window within one day");
+    }
+    const sb = await this.sb();
+    const { error } = await sb.from("working_hours").upsert(
+      {
+        org_id: orgId,
+        user_id: userId,
+        start_hour: input.startHour,
+        end_hour: input.endHour,
+        time_zone: input.timeZone ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "org_id,user_id" },
+    );
+    fail(error, "save working hours");
+  }
+
   async listInvites(orgId: string): Promise<Invite[]> {
     const sb = await this.sb();
     const { data, error } = await sb
@@ -798,9 +1104,11 @@ export class SupabaseStore implements DataStore {
     const sb = await this.sb();
     const clean = normaliseWeeklyDefault(week);
     const payload = Object.keys(clean).length ? clean : null;
-    const { error } = await sb.rpc("set_weekly_default", { target_states: payload });
-    void orgId;
-    void userId;
+    const { error } = await sb.rpc("set_weekly_default", {
+      target_org: orgId,
+      target_user: userId,
+      target_states: payload,
+    });
     fail(error, "save weekly default");
   }
 
@@ -1046,6 +1354,59 @@ export class SupabaseStore implements DataStore {
     if (error && !isMissingTable(error)) fail(error, "mark notifications read");
   }
 
+  /** The notification email queue, oldest first. Empty before 0016 is applied. */
+  async listPendingEmails(limit = 50, filters: PendingEmailFilters = {}): Promise<PendingEmailRow[]> {
+    const sb = await this.sb();
+    if (filters.userIds && !filters.userIds.length) return [];
+    let query = sb
+      .from("notifications")
+      .select("id, org_id, user_id, actor_id, kind, task_id, dedupe_key, email_attempts, created_at")
+      .is("emailed_at", null)
+      .lt("email_attempts", MAX_EMAIL_ATTEMPTS);
+    if (filters.orgId) query = query.eq("org_id", filters.orgId);
+    if (filters.taskId) query = query.eq("task_id", filters.taskId);
+    if (filters.kind) query = query.eq("kind", filters.kind);
+    if (filters.userIds) query = query.in("user_id", filters.userIds);
+    const { data, error } = await query.order("created_at", { ascending: true }).limit(limit);
+    if (error) {
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "load pending notification emails");
+    }
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      actorId: r.actor_id ?? null,
+      kind: r.kind as PendingEmailRow["kind"],
+      taskId: r.task_id,
+      dedupeKey: r.dedupe_key,
+      attempts: Number(r.email_attempts ?? 0),
+    }));
+  }
+
+  /** Mark a delivered row, or record one failed delivery attempt. */
+  async markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void> {
+    const sb = await this.sb();
+    const patch = outcome.ok
+      ? { emailed_at: new Date().toISOString() }
+      : { email_attempts: outcome.attempts + 1 };
+    const { error } = await sb.from("notifications").update(patch).eq("id", id);
+    if (error && !isMissingTable(error) && !isMissingSchema(error)) {
+      fail(error, "mark notification email");
+    }
+  }
+
+  /** Every organisation, including an empty one, for the cron's sweep. */
+  async listOrgIds(): Promise<string[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb.from("organizations").select("id").order("id", { ascending: true });
+    if (error) {
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "list organisations for notification cron");
+    }
+    return [...new Set(((data ?? []) as Row[]).map((r) => String(r.id)))];
+  }
+
   async getJoinLink(orgId: string): Promise<JoinLink> {
     const sb = await this.sb();
     const { data, error } = await sb.rpc("ensure_join_link", { target_org: orgId });
@@ -1150,6 +1511,47 @@ export class SupabaseStore implements DataStore {
         decidedAt: r.decided_at ?? null,
       };
     });
+  }
+
+  async listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("week_confirms")
+      .select("*")
+      .eq("org_id", orgId)
+      .eq("week_start", weekStart);
+    fail(error, "list week confirms");
+    return ((data ?? []) as Row[]).map((r) => ({
+      orgId: r.org_id as string,
+      userId: r.user_id as string,
+      weekStart: r.week_start as string,
+      confirmedAt: r.confirmed_at as string,
+    }));
+  }
+
+  async upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("week_confirms")
+      .upsert(
+        {
+          org_id: orgId,
+          user_id: userId,
+          week_start: weekStart,
+          confirmed_at: new Date().toISOString(),
+        },
+        { onConflict: "org_id,user_id,week_start" },
+      )
+      .select()
+      .single();
+    fail(error, "confirm week");
+    const r = data as Row;
+    return {
+      orgId: r.org_id as string,
+      userId: r.user_id as string,
+      weekStart: r.week_start as string,
+      confirmedAt: r.confirmed_at as string,
+    };
   }
 
   async approveJoinRequest(orgId: string, requestId: string): Promise<void> {

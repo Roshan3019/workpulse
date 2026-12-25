@@ -1,4 +1,33 @@
-# Making invitation emails actually arrive
+# Email delivery
+
+WorkPulse has two related email paths: invitation emails and the scheduled
+notification queue for task assignment and deadline reminders. Both can use the
+same provider; neither changes the underlying record or link if delivery fails.
+
+## Assignment and deadline notifications
+
+1. Apply `supabase/migrations/0016_notification_email.sql` to the Supabase project.
+2. Set these server-only variables in Vercel:
+
+   | Name | Value |
+   |---|---|
+   | `SUPABASE_SERVICE_ROLE_KEY` | the project's `service_role` key; never `NEXT_PUBLIC_` |
+   | `CRON_SECRET` | a random value, e.g. `openssl rand -hex 32` |
+   | one of `RESEND_API_KEY` or `BREVO_API_KEY` | a real provider key |
+   | `INVITE_FROM_EMAIL` | a verified sender address |
+
+3. Deploy with the `vercel.json` cron schedule (`0 4 * * *`, 04:00 UTC). Vercel
+   calls `/api/cron/notify-emails` with `Authorization: Bearer <CRON_SECRET>`.
+   The endpoint accepts GET and POST; requests without the exact bearer token
+   return 401, and demo mode does not send email.
+
+The queue retries failed deliveries up to five attempts. If no real
+notification provider (Resend or Brevo) is configured, it leaves the queue
+untouched rather than pretending an email was sent; the Supabase invite
+transport alone is not sufficient for task notifications. Existing notification
+bell behavior is unchanged.
+
+## Making invitation emails actually arrive
 
 An admin types `someone@gmail.com`, presses **Create invite**, and that person
 should get a real email with an **Accept invitation** button.
@@ -69,7 +98,8 @@ too, not just invites.
 
    | Name | Value |
    |---|---|
-   | `SUPABASE_SERVICE_ROLE_KEY` | the `service_role` key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | the `service_role` key (also used by the notification queue) |
+   | `CRON_SECRET` | a random cron bearer secret, if notifications are enabled |
    | `INVITE_FROM_EMAIL` | the same sender you entered in Supabase |
 
    `NEXT_PUBLIC_SUPABASE_URL` is already set, and is what the mailer posts to.

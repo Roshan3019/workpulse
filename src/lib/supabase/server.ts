@@ -1,7 +1,25 @@
 import "server-only";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { env } from "../env";
+
+/**
+ * A server-only client for the notification cron and email runner. These
+ * operations cross member/org boundaries by design, so they must never use the
+ * anonymous, cookie-bound client (whose RLS would hide the queue).
+ */
+export function createSupabaseServiceClient() {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!env.hasSupabase || !key) {
+    throw new Error(
+      "Notification email delivery needs NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY.",
+    );
+  }
+  return createClient(env.supabaseUrl, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 /**
  * Cookie-bound Supabase client for Server Components, Server Actions and

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { updateProgressAction } from "@/lib/actions/tasks";
+import { submitTaskForReviewAction, updateProgressAction } from "@/lib/actions/tasks";
 import { statusFromProgress, type TaskStatus } from "@/lib/types";
 
 const STEPS = [0, 25, 50, 75, 100] as const;
@@ -35,7 +35,9 @@ export function ProgressSlider({
   const [value, setValue] = useState(initialProgress);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
+  const locked = status === "done" || status === "in_review";
 
   // Server data wins after a refresh.
   useEffect(() => {
@@ -43,24 +45,31 @@ export function ProgressSlider({
   }, [initialProgress]);
 
   function save(next: number) {
+    if (locked) return;
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(async () => {
       setSaving(true);
-      /* Progress is the source of truth — derive the status the same way the
-         server and the database will (0 → pending, 1–99 → in progress, 100 → done). */
-      const nextStatus: TaskStatus = statusFromProgress(next);
-      const result = await updateProgressAction({ taskId, progress: next, status: nextStatus });
+      setError(null);
+      // 100% is a review submission, never a direct completion. Other values
+      // keep the existing progress/status mapping.
+      const result = next >= 100
+        ? await submitTaskForReviewAction(taskId, next)
+        : await updateProgressAction({ taskId, progress: next, status: statusFromProgress(next) });
       setSaving(false);
-      if (!result.error) {
-        setSaved(true);
-        window.setTimeout(() => setSaved(false), 1600);
-        router.refresh();
+      if (result.error) {
+        setError(result.error);
+        setValue(initialProgress);
+        return;
       }
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1600);
+      router.refresh();
     }, 350);
   }
 
   function change(next: number) {
     const clamped = Math.min(100, Math.max(0, Math.round(next)));
+    setError(null);
     setValue(clamped);
     onProgressChange?.(clamped);
     save(clamped);
@@ -78,6 +87,8 @@ export function ProgressSlider({
       <input
         id={`progress-${taskId}`}
         type="range"
+        disabled={locked}
+        title={status === "done" ? "Completed tasks are locked" : status === "in_review" ? "Waiting for review" : undefined}
         className="range"
         min={0}
         max={100}
@@ -111,11 +122,12 @@ export function ProgressSlider({
             key={step}
             type="button"
             onClick={() => change(step)}
+            disabled={locked}
             aria-pressed={value === step}
             className={`rounded-full border px-2.5 py-1 text-[11.5px] font-bold transition ${
               value === step
                 ? "border-brand bg-brand-soft text-brand-dark"
-                : "border-line-2 bg-white text-muted hover:border-[#c9c2b6] hover:text-ink"
+                : "border-line-2 bg-white text-muted hover:border-[#c3cad3] hover:text-ink"
             }`}
           >
             {step}%
@@ -125,6 +137,8 @@ export function ProgressSlider({
           {saving ? "Saving…" : saved ? "Saved ✓" : ""}
         </span>
       </div>
+      {locked ? <p className="mt-2 text-[12px] font-medium text-muted">{status === "done" ? "Completed tasks are locked." : "This task is waiting for review."}</p> : null}
+      {error ? <p role="alert" className="mt-2 text-[12px] font-medium text-[var(--color-bad)]">{error}</p> : null}
     </div>
   );
 }

@@ -1,7 +1,14 @@
 /** Shared domain types + plan definitions. Imported by server and client code. */
 
 export type OrgRole = "owner" | "admin" | "member";
-export type TaskStatus = "pending" | "in_progress" | "done";
+/**
+ * `in_review` is the only new workflow state. Approval is represented by the
+ * existing `done` state at 100%; "Changes needed" is an outcome on the task
+ * and returns it to `in_progress`, rather than creating a fourth permanent
+ * status that would make progress and status disagree again.
+ */
+export type TaskStatus = "pending" | "in_progress" | "in_review" | "done";
+export type ReviewOutcome = "approved" | "changes_needed" | null;
 export type TaskPriority = "low" | "medium" | "high";
 export type PlanTier = "free" | "pro" | "business";
 
@@ -14,14 +21,17 @@ export const ROLE_LABEL: Record<OrgRole, string> = {
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   pending: "Pending",
   in_progress: "In progress",
+  in_review: "In review",
   done: "Done",
 };
 
 /*
- * Progress is the single source of truth for status — the client's rule:
- * 0% → Pending, 1–99% → In progress, 100% → Completed. The database trigger
- * (0013) applies the same mapping to every write, so these helpers are what
- * keeps the UI, the server actions and Postgres saying the same thing.
+ * Outside the review workflow, progress retains its original meaning:
+ * 0% → Pending, 1–99% → In progress, 100% → Done. Phase 4 replaces that
+ * mapping at the review boundaries: an assignee submits `in_review`, an
+ * owner/admin approves at 100%, or sends it back to `in_progress` without
+ * changing the percentage. The migration installs the matching Postgres
+ * trigger; these helpers keep the immediate UI feedback in step.
  */
 export function statusFromProgress(progress: number): TaskStatus {
   return progress >= 100 ? "done" : progress > 0 ? "in_progress" : "pending";
@@ -37,6 +47,9 @@ export function statusFromProgress(progress: number): TaskStatus {
 export function progressForStatus(status: TaskStatus, current: number): number {
   if (status === "done") return 100;
   if (status === "pending") return 0;
+  // Submitting for review and returning from review are transitions, not
+  // progress presets. In particular, Changes needed must not reset work.
+  if (status === "in_review") return Math.min(100, Math.max(0, current));
   if (current > 0 && current < 100) return current;
   return current >= 100 ? 99 : 1;
 }
@@ -103,6 +116,72 @@ export interface Task {
   dueTime: string | null;
   /** The team this work belongs to. Null = studio-wide (created before teams). */
   teamId: string | null;
+  /** The latest review decision, kept separately from the workflow status. */
+  reviewOutcome?: ReviewOutcome;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+  createdAt: string;
+}
+
+/* --------------------------------------------------------------------------
+   Phase 4: time off, working hours and task collaboration
+   -------------------------------------------------------------------------- */
+
+export type LeaveStatus = "pending" | "approved" | "rejected";
+
+export interface LeaveRequest {
+  id: string;
+  orgId: string;
+  userId: string;
+  /** Full-day inclusive range. Overnight/hourly leave is intentionally absent. */
+  startDate: string;
+  endDate: string;
+  note: string | null;
+  status: LeaveStatus;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+/** An organisation-wide, admin-approved full-day holiday. */
+export interface Holiday {
+  id: string;
+  orgId: string;
+  date: string;
+  name: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+/**
+ * One contiguous, non-overnight window per member. `endHour` is exclusive,
+ * so 17–22 includes the evening hours 17, 18, 19, 20 and 21. A null timezone
+ * means the browser's current timezone (the wp_tz cookie).
+ */
+export interface WorkingHours {
+  startHour: number;
+  endHour: number;
+  timeZone: string | null;
+  /** False for the compatibility default; true once the member saved a row. */
+  configured: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  orgId: string;
+  taskId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface TaskDeliveryLink {
+  id: string;
+  orgId: string;
+  taskId: string;
+  url: string;
+  label: string | null;
+  createdBy: string;
   createdAt: string;
 }
 
@@ -227,6 +306,18 @@ export interface TaskPlan {
 export interface PlannedBlock extends TaskPlan {
   taskTitle: string;
   taskStatus: TaskStatus;
+  /** The block wears its client's colour (one colour per client). */
+  taskClient: string;
+}
+
+/** A member's "my week is right" acknowledgement (item 25) — one row per
+ *  person per week; re-confirming overwrites the timestamp. */
+export interface WeekConfirm {
+  orgId: string;
+  userId: string;
+  /** Monday of the confirmed week, YYYY-MM-DD. */
+  weekStart: string;
+  confirmedAt: string;
 }
 
 /* --------------------------------------------------------------------------
@@ -259,6 +350,15 @@ export interface AppNotification {
   dedupeKey: string;
   readAt: string | null;
   createdAt: string;
+  /**
+   * The email channel's own delivery flag (item 8) — deliberately separate
+   * from `readAt`, because opening the bell must not stop the email and the
+   * email must not mark the bell read. Optional: the bell never reads it, and
+   * a database without 0016 simply has no value to give.
+   */
+  emailedAt?: string | null;
+  /** Failed email tries; the sender gives up at MAX_EMAIL_ATTEMPTS. */
+  emailAttempts?: number;
 }
 
 /** What the bell renders: the row plus the copy built from its task. */
