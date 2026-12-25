@@ -8,6 +8,7 @@ import { assigneesOf, progressForStatus, statusFromProgress, type Member, type T
 import { resolveTaskTeam, teamsForUser, STUDIO_WIDE } from "@/lib/task-teams";
 import { addDays, countdownLabel, shortDate, todayISO, TIME_PRESETS } from "@/lib/dates";
 import { displayName } from "@/lib/format";
+import { markChecklistStep } from "@/components/layout/FirstRunChecklist";
 
 const initial: ActionResult = {};
 
@@ -62,7 +63,8 @@ export function TaskDialog({
   const [state, action, pending] = useActionState(async (_prev: ActionResult, formData: FormData) => {
     const result = await saveTaskAction(formData);
     if (result.ok) {
-      close();
+      markChecklistStep("wp_task_assigned");
+      if (editing) close();
       router.refresh();
     }
     return result;
@@ -277,9 +279,7 @@ export function TaskDialog({
             ) : null}
 
             <div className="max-h-48 overflow-y-auto rounded-lg border border-line p-1">
-              {members
-                .filter((m) => m.role === "member" || assigneeIds.includes(m.userId))
-                .map((m) => {
+              {members.map((m) => {
                   const checked = assigneeIds.includes(m.userId);
                   const name = displayName(m.profile.fullName);
                   const team = teamsForUser(teams, m.userId)[0];
@@ -512,63 +512,21 @@ export function TaskDialog({
             ) : null}
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="field">
-              <label htmlFor="priority">Priority</label>
-              <select id="priority" name="priority" defaultValue={task?.priority ?? "medium"}>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="status">Status</label>
-              {/*
-                Progress is the source of truth (0013 enforces it server-side),
-                so the pick is a *preset* on the slider: Done → 100, Pending → 0,
-                In progress → the middle. The two controls can never disagree.
-              */}
-              <select
-                id="status"
-                name="status"
-                value={status}
-                onChange={(e) => {
-                  const next = progressForStatus(e.target.value as typeof status, progress);
-                  setProgress(next);
-                  setStatus(statusFromProgress(next));
-                }}
-              >
-                <option value="pending">Pending</option>
-                <option value="in_progress">In progress</option>
-                <option value="done">Done</option>
-              </select>
-            </div>
-          </div>
-
           <div className="field">
-            <label htmlFor="progress">
-              Progress <span className="text-ink">{progress}%</span>
-            </label>
-            <input
-              id="progress"
-              name="progress"
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={progress}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setProgress(next);
-                setStatus(statusFromProgress(next));
-              }}
-              style={{ ["--fill" as string]: `${progress}%` }}
-              className="range"
-            />
+            <label htmlFor="priority">Priority</label>
+            <select id="priority" name="priority" defaultValue={task?.priority ?? "medium"}>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
           </div>
+          <p className="rounded-lg border border-line bg-[#f7f8fa] px-3 py-2 text-xs text-muted">
+            New tasks start pending. Assignees send work for review; owners and admins approve or request changes from the task card.
+          </p>
 
           {state?.error ? <Alert tone="error">{state.error}</Alert> : null}
-          {!state?.error && state?.message ? (
+          {state?.ok && !state?.error ? <Alert tone="success">{editing ? "Task saved." : "Task assigned. The assignee can now update progress and send it for review."}{state.message ? ` ${state.message}` : ""}</Alert> : null}
+          {!state?.error && !state?.ok && state?.message ? (
             <p className="rounded-lg border border-[#f0dcbb] bg-[#fdf6ea] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[#8a5a13]">
               {state.message}
             </p>
@@ -576,10 +534,10 @@ export function TaskDialog({
 
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={close} className="btn-outline">
-              Cancel
+              {state?.ok && !editing ? "Done" : "Cancel"}
             </button>
-            <button type="submit" disabled={pending} className="btn-primary">
-              {pending ? "Saving…" : editing ? "Save changes" : "Assign task"}
+            <button type="submit" disabled={pending || (!editing && Boolean(state?.ok))} className="btn-primary">
+              {pending ? "Saving…" : !editing && state?.ok ? "Assigned ✓" : editing ? "Save changes" : "Assign task"}
             </button>
           </div>
         </form>

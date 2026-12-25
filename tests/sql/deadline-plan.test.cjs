@@ -117,7 +117,12 @@ async function main() {
      insert into public.task_assignees (task_id, user_id, org_id, position) values
        ('30000000-0000-4000-8000-000000000001', '${MEMBER}', '${ORG}', 0),
        ('30000000-0000-4000-8000-000000000002', '${MEMBER}', '${ORG}', 0),
-       ('30000000-0000-4000-8000-000000000003', '${MEMBER}', '${ORG}', 0);`,
+       ('30000000-0000-4000-8000-000000000003', '${MEMBER}', '${ORG}', 0);
+     -- This legacy deadline fixture deliberately tests a whole 8–24 day.
+     -- Declare that window explicitly rather than letting Phase 4's default
+     -- working-hours guard reject the deadline test before it reaches 0014.
+     insert into public.working_hours (org_id, user_id, start_hour, end_hour)
+       values ('${ORG}', '${MEMBER}', 8, 24);`,
   );
 
   const TASK = "30000000-0000-4000-8000-000000000001";

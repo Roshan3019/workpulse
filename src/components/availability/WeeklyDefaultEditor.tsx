@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Alert } from "@/components/ui/Modal";
 import { saveWeeklyDefaultAction } from "@/lib/actions/joining";
-import { WORK_FIRST_HOUR, WORK_HOURS } from "@/lib/availability";
+import { WORK_HOURS } from "@/lib/availability";
 import { PRESETS, hourLabel } from "@/lib/dates";
 import { countStates } from "@/lib/availability";
 import type { CellState } from "@/lib/availability";
@@ -18,8 +18,6 @@ const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
  * line the three up without counting cells. (Those grids thin columns out on a
  * phone; this one keeps all twelve.)
  */
-const FIRST_HOUR = WORK_FIRST_HOUR;
-
 /**
  * "My usual week" — set once, inherited by every future day that has no entry
  * of its own. Nothing is written ahead of time; this is a template, and any day
@@ -30,8 +28,9 @@ const FIRST_HOUR = WORK_FIRST_HOUR;
  * the top (and the per-day total on the right) are what make a painted block
  * readable as *time* instead of coloured squares.
  */
-export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null }) {
+export function WeeklyDefaultEditor({ initial, hours }: { initial: WeeklyDefault | null; hours?: readonly number[] }) {
   const router = useRouter();
+  const visibleHours = hours?.length ? [...hours] : WORK_HOURS;
   const [week, setWeek] = useState<WeeklyDefault>(() => (initial ? { ...initial } : {}));
   const [open, setOpen] = useState(false);
   // "unassigned" is the erase brush — it removes the key rather than storing a value.
@@ -118,7 +117,11 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
     setWeek((prev) => {
       const next = { ...prev };
       for (const day of [1, 2, 3, 4, 5]) {
-        next[day] = Object.fromEntries(hours.map((h) => [h, "free" as SlotState]));
+        const current = { ...(next[day] ?? {}) };
+        for (const hour of visibleHours) delete current[hour];
+        Object.assign(current, Object.fromEntries(hours.map((h) => [h, "free" as SlotState])));
+        if (Object.keys(current).length) next[day] = current;
+        else delete next[day];
       }
       return next;
     });
@@ -210,7 +213,8 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
               onChange={(event) => {
                 const key = event.target.value as keyof typeof PRESETS | "";
                 if (!key) return;
-                weekdays(PRESETS[key]);
+                const preset = PRESETS[key].filter((hour) => visibleHours.includes(hour));
+                if (preset.length) weekdays(preset);
                 event.currentTarget.value = "";
               }}
               className="rounded-lg border border-line-2 bg-white px-2.5 py-1.5 text-[12px] font-medium text-ink-2 outline-none"
@@ -218,9 +222,9 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
               <option value="" disabled>
                 Fill Mon–Fri…
               </option>
-              <option value="standard">9am–5pm</option>
-              <option value="mornings">Mornings</option>
-              <option value="evenings">Evenings</option>
+              <option value="standard" disabled={!PRESETS.standard.some((hour) => visibleHours.includes(hour))}>9am–5pm</option>
+              <option value="mornings" disabled={!PRESETS.mornings.some((hour) => visibleHours.includes(hour))}>Mornings</option>
+              <option value="evenings" disabled={!PRESETS.evenings.some((hour) => visibleHours.includes(hour))}>Evenings</option>
             </select>
 
             <span className="text-[11.5px] text-faint sm:ml-auto">
@@ -237,12 +241,12 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
             hours read as one slab and you could not see where a day ended.
           */}
           <div className="overflow-x-auto">
-            <div className="min-w-[560px]">
+            <div className="min-w-[560px]" style={{ minWidth: Math.max(560, visibleHours.length * 44 + 80) }}>
               {/* hour rule */}
               <div className="mb-1 flex items-center gap-2">
                 <span className="w-9 shrink-0" aria-hidden="true" />
                 <div className="flex flex-1 gap-1.5">
-                  {WORK_HOURS.map((hour) => (
+                  {visibleHours.map((hour) => (
                     <div
                       key={hour}
                       className={`min-w-0 flex-1 text-center text-[10px] font-semibold tabular-nums text-faint ${
@@ -261,12 +265,12 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
               <div className="flex flex-col gap-1.5">
               {DAY_LABELS.map((label, day) => {
                 const dayStates = week[day] ?? {};
-                const counts = countStates(dayStates);
+                const counts = countStates(dayStates, visibleHours);
                 return (
                   <div key={label} className="flex items-center gap-2">
                     <span className="w-9 shrink-0 text-[11.5px] font-medium text-muted">{label}</span>
                     <div className="flex flex-1 touch-none gap-1.5 select-none">
-                      {WORK_HOURS.map((hour) => {
+                      {visibleHours.map((hour) => {
                         const state = (dayStates[hour] ?? "unassigned") as CellState;
                         return (
                           <button
@@ -306,8 +310,8 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
           </div>
 
           <p className="text-[11.5px] leading-relaxed text-faint">
-            Drag across a row to paint a run of hours. Weekdays are Mon–Fri; the hours shown are
-            8am–7pm, the same window as your calendar.
+            Drag across a row to paint a run of hours. Weekdays are Mon–Fri; the hours shown follow your
+            configured working window.
           </p>
 
           <div className="grid gap-2 pt-1 sm:flex sm:flex-wrap sm:items-center">

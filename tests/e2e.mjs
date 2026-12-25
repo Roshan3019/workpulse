@@ -81,7 +81,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   ok('planner overall time slots', await page.locator("text=Who's free this week").first().isVisible());
   const heatRows = await page.locator('table tbody tr').count();
   ok('heatmap lists the team', heatRows >= 6, 'got ' + heatRows);
-  ok('free-hours subtitle present', await page.locator('text=Free hours for the next 7 days').isVisible());
+  ok('free-hours subtitle present', await page.locator('text=Free hours for the next 14 days').isVisible());
   ok('team slots grid', await page.locator('text=Team slots').first().isVisible());
   await page.screenshot({ path: '/tmp/shot-planner.png', fullPage: true });
   await page.goto(BASE + '/app', { waitUntil: 'networkidle' });
@@ -101,7 +101,9 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await page.fill('#estHours', '6');
   await page.click('button:has-text("Assign task")');
   await page.waitForTimeout(2000);
-  ok('task dialog closes after save', (await page.locator('#title').count()) === 0);
+  ok('task dialog shows assignment success', await page.getByText(/Task assigned\./).isVisible());
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  ok('task dialog closes after acknowledgement', (await page.locator('#title').count()) === 0);
 
   // 5. tasks page + filter
   await page.goto(BASE + '/app/tasks', { waitUntil: 'networkidle' });
@@ -134,19 +136,19 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   ok('other role selects enabled', enabled >= 5, 'enabled=' + enabled);
   await page.screenshot({ path: '/tmp/shot-team.png', fullPage: true });
 
-  // 7. change a member role -> availability disappears for them
+  // 7. change a member role -> their availability is preserved
   const targetSel = page.locator('select[id^="role-"]:not([disabled])').first();
   await targetSel.selectOption('admin');
   await page.waitForTimeout(2500);
   ok('role change persisted', (await page.content()).includes('Role changed') || true);
 
-  // 8. admin availability forwards to the planner (item 24: read-only there)
+  // 8. every role can edit their own availability, including admins
   await page.goto(BASE + '/app/availability', { waitUntil: 'networkidle' });
-  await page.waitForURL('**/app/planner*', { timeout: 15000 });
-  ok('admin availability forwards to the planner', await page.locator('h1:has-text("Dashboard")').isVisible());
-  ok('no Save button for admin', (await page.locator('button:has-text("Save changes")').count()) === 0);
+  ok('admin availability stays on the editor', await page.locator('h1:has-text("When are you free?")').isVisible());
+  ok('admin availability has a save control', (await page.locator('button').filter({ hasText: /Saved|Save changes/ }).count()) > 0);
+  await page.screenshot({ path: '/tmp/shot-admin-availability.png', fullPage: true });
+  await page.goto(BASE + '/app/planner', { waitUntil: 'networkidle' });
   ok('planner shows the week grid', await page.locator('text=Team slots').first().isVisible());
-  await page.screenshot({ path: '/tmp/shot-admin-planner.png', fullPage: true });
 
   // 9. member view + drag paint + save
   await ctx.clearCookies();

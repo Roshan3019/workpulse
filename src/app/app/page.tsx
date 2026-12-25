@@ -13,10 +13,10 @@ import { countdownLabel, dueDateOf, dueLabel, fromISODate, hourInTz, nextDatesIn
 import { displayName } from "@/lib/format";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { assigneesOf, isAdminRole, type PlannedBlock } from "@/lib/types";
-import { WORK_HOURS } from "@/lib/availability";
 import { loadFreeStates } from "@/lib/load-availability";
 import { buildTimeline } from "@/lib/timeline";
 import { computeWorkload } from "@/lib/workload";
+import { restrictAvailabilityToWorkingHours, unionWorkingHours } from "@/lib/working-hours";
 
 export const metadata = { title: "Today" };
 export const dynamic = "force-dynamic";
@@ -24,6 +24,7 @@ export const dynamic = "force-dynamic";
 const STATUS_TONE = {
   pending: "pill-grey",
   in_progress: "pill-indigo",
+  in_review: "pill-amber",
   done: "pill-green",
 } as const;
 
@@ -62,7 +63,7 @@ export default async function DashboardPage({
 
   const teamMembership = new Set(selectedTeam?.memberIds ?? []);
   const freelancers = members.filter(
-    (m) => m.role === "member" && (!selectedTeam || teamMembership.has(m.userId)),
+    (m) => !selectedTeam || teamMembership.has(m.userId),
   );
   const openTasks = tasks.filter((t) => t.status !== "done");
   const totalHours = openTasks.reduce((sum, t) => sum + Number(t.estHours), 0);
@@ -77,10 +78,13 @@ export default async function DashboardPage({
    * week's planned blocks are the other half of this wave; they depend only
    * on what the first wave returned, so they run together.
    */
-  const [availability, rawPlans] = await Promise.all([
+  const [availability, rawPlans, workingHours] = await Promise.all([
     loadFreeStates(store, orgId, memberIds, dates),
     store.listTaskPlans(orgId, { userIds: memberIds, dates }),
+    store.listWorkingHours(orgId, memberIds),
   ]);
+  const visibleHours = unionWorkingHours(workingHours, memberIds);
+  const visibleAvailability = restrictAvailabilityToWorkingHours(availability, workingHours);
 
   /*
    * Planned blocks for the visible week, resolved against the tasks once so
@@ -108,18 +112,18 @@ export default async function DashboardPage({
       userId: m.userId,
       name: displayName(m.profile.fullName),
     })),
-    availability,
+    availability: visibleAvailability,
     plans: plannedBlocks,
     date: today,
-    hours: WORK_HOURS,
+    hours: visibleHours,
     nowHour,
   });
 
   /* ---------------- summary line + action strip (mockup) ---------------- */
   // "Free now" only counts inside the working window — old pre-window cells
   // can still say "free" at 6a, which the timeline would call Off hours.
-  const freeNow = WORK_HOURS.includes(nowHour)
-    ? freelancers.filter((m) => availability[m.userId]?.[today]?.[nowHour] === "free").length
+  const freeNow = visibleHours.includes(nowHour)
+    ? freelancers.filter((m) => visibleAvailability[m.userId]?.[today]?.[nowHour] === "free").length
     : 0;
 
   const overbooked = computeWorkload(freelancers, tasks, dates)
@@ -224,7 +228,7 @@ export default async function DashboardPage({
       <TodayTimeline
         rows={timelineRows}
         date={today}
-        hours={WORK_HOURS}
+        hours={visibleHours}
         team={selectedTeam?.slug ?? null}
       />
 

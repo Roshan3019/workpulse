@@ -9,12 +9,13 @@ import { orgMembers, orgTasks } from "@/lib/data/request-cache";
 import { nextDatesIn, shortDate } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { startOfWeek } from "@/lib/dates";
-import { applyWeeklyDefault, countStates, hoursFromStates } from "@/lib/availability";
+import { countStates, hoursFromStates } from "@/lib/availability";
 import { loadFreeStates } from "@/lib/load-availability";
 import { isAdminRole, type AvailabilityStates } from "@/lib/types";
 import { displayName } from "@/lib/format";
 import type { PlannedBlock } from "@/lib/types";
 import { redirect } from "next/navigation";
+import { hoursForWorkingHours, restrictAvailabilityToWorkingHours, unionWorkingHours } from "@/lib/working-hours";
 
 export const metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
@@ -45,24 +46,25 @@ export default async function PlannerPage({
     getUserTimeZone().then((clockTz) => store.listWeekConfirms(orgId, startOfWeek(clockTz))),
   ]);
   const confirmedIds = new Set(confirms.map((c) => c.userId));
-  const unconfirmed = members.filter(
-    (m) => m.role === "member" && !confirmedIds.has(m.userId),
-  ).length;
+  const unconfirmed = members.filter((m) => !confirmedIds.has(m.userId)).length;
 
   const selectedTeam = teams.find((t) => t.slug === params.team) ?? null;
   const tasks = selectedTeam ? allTasks.filter((t) => t.teamId === selectedTeam.id) : allTasks;
   const teamMembership = new Set(selectedTeam?.memberIds ?? []);
   const freelancers = members.filter(
-    (m) => m.role === "member" && (!selectedTeam || teamMembership.has(m.userId)),
+    (m) => !selectedTeam || teamMembership.has(m.userId),
   );
 
   // One window for every view on this page: two weeks, sliced per view.
   const dates = nextDatesIn(14, tz);
   const memberIds = freelancers.map((m) => m.userId);
-  const [availability, rawPlans] = await Promise.all([
+  const [availability, rawPlans, workingHours] = await Promise.all([
     loadFreeStates(store, orgId, memberIds, dates),
     store.listTaskPlans(orgId, { userIds: memberIds, dates }),
+    store.listWorkingHours(orgId, memberIds),
   ]);
+  const visibleHours = unionWorkingHours(workingHours, memberIds);
+  const visibleAvailability = restrictAvailabilityToWorkingHours(availability, workingHours);
 
   const plannedBlocks: PlannedBlock[] = rawPlans
     .map((plan) => {
@@ -83,7 +85,7 @@ export default async function PlannerPage({
     Object.entries(availability).map(([userId, days]) => [
       userId,
       Object.fromEntries(
-        Object.entries(days).map(([date, states]) => [date, hoursFromStates(states)]),
+        Object.entries(days).map(([date, states]) => [date, hoursFromStates(states).filter((hour) => hoursForWorkingHours(workingHours[userId]).includes(hour))]),
       ),
     ]),
   );
@@ -92,19 +94,18 @@ export default async function PlannerPage({
   const selectedDay = params.day && dates.includes(params.day) ? params.day : dates[0];
 
   /* ------------------------ per-person calendar ------------------------- */
-  const allFreelancers = members.filter((m) => m.role === "member");
+  const allFreelancers = members;
   const selectedId =
     params.member && allFreelancers.some((m) => m.userId === params.member)
       ? params.member
       : allFreelancers[0]?.userId ?? "";
   const selected = allFreelancers.find((m) => m.userId === selectedId);
-  const stored: Record<string, AvailabilityStates> = selectedId
-    ? await store.getAvailabilityStates(orgId, [selectedId], dates)
-    : {};
-  const weeklyDefault = selectedId ? await store.getWeeklyDefault(orgId, selectedId) : null;
-  const { states: shown } = applyWeeklyDefault(weeklyDefault, week, stored[selectedId] ?? {});
-  const freeThisWeek = week.reduce(
-    (sum, d) => sum + countStates(shown[d] ?? {}).free,
+  const selectedRead = selectedId ? await loadFreeStates(store, orgId, [selectedId], dates) : {};
+  const selectedWorkingHours = selectedId ? await store.getWorkingHours(orgId, selectedId) : undefined;
+  const shown = selectedId ? selectedRead[selectedId] ?? {} : {};
+  const selectedHours = hoursForWorkingHours(selectedWorkingHours);
+  const freeThisWindow = dates.reduce(
+    (sum, d) => sum + countStates(shown[d] ?? {}, selectedHours).free,
     0,
   );
 
@@ -126,18 +127,19 @@ export default async function PlannerPage({
         </p>
       ) : null}
 
-      <OverallSlots members={freelancers} availability={freeHours} dates={week} />
+      <OverallSlots members={freelancers} availability={freeHours} dates={dates} />
 
       {/* One day, every teammate, hour by hour — the client's team-slot view. */}
       <div id="team-slots" className="scroll-mt-24">
         <TeamSlotGrid
           members={freelancers}
-          availability={availability}
+          availability={visibleAvailability}
           plans={plannedBlocks}
           date={selectedDay}
           dates={week}
           today={week[0]}
           current={selectedTeam?.slug ?? null}
+          hours={visibleHours}
           title={selectedTeam ? `${selectedTeam.name} slots` : "Team slots"}
         />
       </div>
@@ -172,7 +174,7 @@ export default async function PlannerPage({
                 <div>
                   <div className="text-[14px] font-bold">{displayName(selected.profile.fullName)}</div>
                   <div className="text-[12px] text-muted">
-                    {freeThisWeek}h free over the next 7 days
+                    {freeThisWindow}h free over the next {dates.length} days
                   </div>
                 </div>
               </div>
@@ -186,6 +188,7 @@ export default async function PlannerPage({
               dates={week}
               today={week[0]}
               initial={shown}
+              hours={selectedHours}
               emptyHint="this teammate edits their own calendar."
             />
           </div>

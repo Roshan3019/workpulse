@@ -10,6 +10,7 @@ import { getUserTimeZone, requireSession } from "@/lib/session";
 import { isAdminRole } from "@/lib/types";
 import { countStates } from "@/lib/availability";
 import { loadFreeStates } from "@/lib/load-availability";
+import { hoursForWorkingHours } from "@/lib/working-hours";
 
 export const metadata = { title: "Team" };
 export const dynamic = "force-dynamic";
@@ -35,18 +36,19 @@ export default async function TeamPage({
   ]);
   // The badge counts freelancers who haven't said "my week is right" (item 25).
   const confirmedIds = new Set(confirms.map((c) => c.userId));
-  const unconfirmed = members.filter(
-    (m) => m.role === "member" && !confirmedIds.has(m.userId),
-  ).length;
+  const unconfirmed = members.filter((m) => !confirmedIds.has(m.userId)).length;
   const dates = nextDatesIn(7, tz);
-  const memberIds = members.filter((m) => m.role === "member").map((m) => m.userId);
+  const memberIds = members.map((m) => m.userId);
   // Same read path as the dashboard and my-tasks — defaults folded in.
-  const availability = await loadFreeStates(store, orgId, memberIds, dates);
+  const [availability, workingHours] = await Promise.all([
+    loadFreeStates(store, orgId, memberIds, dates),
+    store.listWorkingHours(orgId, memberIds),
+  ]);
 
   const freeHours = Object.fromEntries(
     Object.entries(availability).map(([userId, map]) => [
       userId,
-      dates.reduce((sum, d) => sum + countStates(map[d] ?? {}).free, 0),
+      dates.reduce((sum, d) => sum + countStates(map[d] ?? {}, hoursForWorkingHours(workingHours[userId])).free, 0),
     ]),
   );
 

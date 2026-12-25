@@ -22,6 +22,7 @@ import { getUserTimeZone, requireSession } from "@/lib/session";
 import { countStates, dayOfWeek } from "@/lib/availability";
 import { loadFreeStates } from "@/lib/load-availability";
 import { isAdminRole } from "@/lib/types";
+import { hoursForWorkingHours } from "@/lib/working-hours";
 
 export const metadata = { title: "My day" };
 export const dynamic = "force-dynamic";
@@ -76,12 +77,17 @@ export default async function MyTasksPage() {
     null;
 
   const dates = nextDatesIn(14, tz);
-  const [availability, plans] = await Promise.all([
+  const [availability, plans, workingHours] = await Promise.all([
     // The shared read path: stored days win, unpainted days inherit the
-    // usual week — the same numbers the dashboard and team page report.
+    // usual week, and approved time off is an availability overlay.
     loadFreeStates(store, orgId, [session.membership.userId], dates),
-    // Planning looks two weeks ahead; the cards ask for their own task's blocks.
     store.listTaskPlans(orgId, { userIds: [session.membership.userId], dates }),
+    store.getWorkingHours(orgId, session.membership.userId),
+  ]);
+  const myHours = hoursForWorkingHours(workingHours);
+  const [comments, links] = await Promise.all([
+    store.listTaskComments(orgId, tasks.map((task) => task.id)),
+    store.listTaskDeliveryLinks(orgId, tasks.map((task) => task.id)),
   ]);
   const plansByTask = new Map<string, typeof plans>();
   for (const plan of plans) {
@@ -92,7 +98,7 @@ export default async function MyTasksPage() {
   const myAvailability = availability[session.membership.userId] ?? {};
   const freeNext7 = dates
     .slice(0, 7)
-    .reduce((sum, d) => sum + countStates(myAvailability[d] ?? {}).free, 0);
+    .reduce((sum, d) => sum + countStates(myAvailability[d] ?? {}, myHours).free, 0);
   const assignedHours = active.reduce((sum, t) => sum + Number(t.estHours), 0);
   const utilisation = session.membership.capacity
     ? Math.round((assignedHours / session.membership.capacity) * 100)
@@ -107,7 +113,7 @@ export default async function MyTasksPage() {
     .filter((plan) => plan.date === today)
     .reduce((sum, plan) => sum + plan.minutes, 0);
   const freeLeft = Object.entries(myAvailability[today] ?? {}).filter(
-    ([hour, state]) => state === "free" && Number(hour) >= nowHour,
+    ([hour, state]) => state === "free" && myHours.includes(Number(hour)) && Number(hour) >= nowHour,
   ).length;
   const nowBlock =
     plans.find(
@@ -134,7 +140,7 @@ export default async function MyTasksPage() {
       ...new Set(
         activeDates.flatMap((date) =>
           Object.entries(weeklyDefault[dayOfWeek(date)] ?? {})
-            .filter(([, state]) => state === "free")
+            .filter(([hour, state]) => state === "free" && myHours.includes(Number(hour)))
             .map(([hour]) => Number(hour)),
         ),
       ),
@@ -154,11 +160,9 @@ export default async function MyTasksPage() {
             {Math.round(plannedToday / 60)}h planned · {freeLeft}h still free
           </p>
         </div>
-        {isAdminRole(session.membership.role) ? null : (
-          <Link href="/app/availability" className="btn-outline w-full sm:w-auto">
-            Update my free hours
-          </Link>
-        )}
+        <Link href="/app/availability" className="btn-outline w-full sm:w-auto">
+          Update my free hours
+        </Link>
       </div>
 
       {current ? (
@@ -174,10 +178,10 @@ export default async function MyTasksPage() {
             </span>
             <Badge
               tone={
-                current.status === "in_progress" ? "indigo" : current.status === "done" ? "green" : "grey"
+                current.status === "in_progress" ? "indigo" : current.status === "in_review" ? "amber" : current.status === "done" ? "green" : "grey"
               }
             >
-              {current.status === "in_progress" ? "In progress" : current.status === "done" ? "Done" : "Pending"}
+              {current.status === "in_progress" ? "In progress" : current.status === "in_review" ? "In review" : current.status === "done" ? "Done" : "Pending"}
             </Badge>
             <span
               className="rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold"
@@ -199,7 +203,7 @@ export default async function MyTasksPage() {
             {Math.round(current.progress)}% done · {Number(current.estHours)}h estimated
           </p>
           <div className="mt-4">
-            <QuickProgress taskId={current.id} current={Math.round(current.progress)} onDark />
+            <QuickProgress taskId={current.id} current={Math.round(current.progress)} status={current.status} onDark />
           </div>
         </section>
       ) : null}
@@ -212,11 +216,9 @@ export default async function MyTasksPage() {
             confirmedAt={myConfirm?.confirmedAt ?? null}
             weekLabel={rangeLabel([weekStart, weekEnd])}
           />
-          {isAdminRole(session.membership.role) ? null : (
-            <Link href="/app/availability" className="btn-outline">
-              Change hours
-            </Link>
-          )}
+          <Link href="/app/availability" className="btn-outline">
+            Change hours
+          </Link>
         </div>
       </section>
 
@@ -256,6 +258,11 @@ export default async function MyTasksPage() {
               plans={plansByTask.get(task.id) ?? []}
               availability={myAvailability}
               days={dates}
+              comments={comments.filter((comment) => comment.taskId === task.id)}
+              links={links.filter((link) => link.taskId === task.id)}
+              currentUserId={session.user.id}
+              canReview={isAdminRole(session.membership.role)}
+              hours={myHours}
             />
           ))}
         </div>
@@ -274,6 +281,11 @@ export default async function MyTasksPage() {
                 plans={plansByTask.get(task.id) ?? []}
                 availability={myAvailability}
                 days={dates}
+                comments={comments.filter((comment) => comment.taskId === task.id)}
+                links={links.filter((link) => link.taskId === task.id)}
+                currentUserId={session.user.id}
+                canReview={isAdminRole(session.membership.role)}
+                hours={myHours}
               />
             ))}
           </div>

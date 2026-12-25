@@ -6,7 +6,7 @@ import { computeFreeSlots, teamTotals } from "@/lib/workload";
 import type { AvailabilityMap, Member } from "@/lib/types";
 
 /**
- * "Who's free this week" — one calm table: a person, a 7-day strip, a total.
+ * "Who's free this week" — one calm table: a person, a date strip, a total.
  * No heat-map legend, no nested panels: green means free, grey means not.
  */
 export function OverallSlots({
@@ -20,7 +20,7 @@ export function OverallSlots({
   dates: string[];
   title?: string;
 }) {
-  const week = dates.slice(0, 7);
+  const week = [...dates];
   const rows = computeFreeSlots(members, availability, week);
   const { total, most, unset } = teamTotals(rows);
   const today = todayISO();
@@ -28,7 +28,7 @@ export function OverallSlots({
   return (
     <Section
       title={title}
-      subtitle={`Free hours for the next 7 days · ${shortDate(week[0])} – ${shortDate(week[week.length - 1])}`}
+      subtitle={`Free hours for the next ${week.length} days · ${shortDate(week[0])} – ${shortDate(week[week.length - 1])}`}
       action={
         <Link href="/app/planner#calendar" className="btn-outline btn-sm">
           Open calendar
@@ -84,7 +84,7 @@ export function OverallSlots({
                     );
                   })}
                   <th className="px-2 py-2 text-right text-[10.5px] font-medium tracking-[.06em] text-faint uppercase">
-                    Week
+                    Total
                   </th>
                 </tr>
               </thead>

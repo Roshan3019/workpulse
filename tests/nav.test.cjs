@@ -33,7 +33,7 @@ const adminItems = [...adminBlock.matchAll(/href:\s*"([^"]+)",\s*label:\s*"([^"]
   (m) => [m[1], m[2]],
 );
 check(
-  "admin nav is Today, Dashboard, Tasks, Team, My day, Settings",
+  "admin nav includes Availability alongside My day and Settings",
   JSON.stringify(adminItems) ===
     JSON.stringify([
       ["/app", "Today"],
@@ -41,6 +41,7 @@ check(
       ["/app/tasks", "Tasks"],
       ["/app/team", "Team"],
       ["/app/my-tasks", "My day"],
+      ["/app/availability", "Availability"],
       ["/app/settings", "Settings"],
     ]),
   adminItems.map(([, l]) => l).join(" \u00b7 "),
@@ -69,10 +70,10 @@ console.log("\n=== redirects that keep old URLs working ===");
 const teamsPage = read("src/app/app/teams/page.tsx");
 check("/app/teams forwards to the Team page's teams tab", teamsPage.includes("/app/team?tab=teams"));
 const avail = read("src/app/app/availability/page.tsx");
-check("admins at /app/availability go to the Planner", avail.includes('"/app/planner"'));
+check("every organisation role can use the availability editor", !avail.includes("redirect(") && avail.includes("AvailabilityGrid"));
 check(
-  "admins keep their person selection when forwarded",
-  avail.includes("planner?member="),
+  "the availability editor is available to admins from the shell",
+  adminBlock.includes('href: "/app/availability"'),
 );
 const myTasks = read("src/app/app/my-tasks/page.tsx");
 check(

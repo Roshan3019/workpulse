@@ -69,7 +69,7 @@ function loadTs(file) {
   return mod.exports;
 }
 
-const { buildTimeline } = loadTs(path.join(ROOT, "src/lib/timeline.ts"));
+const { buildTimeline, timelineNowRatio } = loadTs(path.join(ROOT, "src/lib/timeline.ts"));
 
 const HOURS = [8, 9, 10, 11];
 const U1 = "u1";
@@ -222,6 +222,21 @@ console.log("\n=== row sublabels (mockup status line) ===");
     "green to the end reads Free rest of the day",
     allGreen[0].sublabel === "Free rest of the day",
     allGreen[0].sublabel,
+  );
+}
+
+console.log("\n=== disjoint-hour now-line positioning ===");
+{
+  const hours = [6, 7, 18, 19];
+  check(
+    "the now-line uses rendered column positions",
+    Math.abs(timelineNowRatio(hours, 18.5) - 2.5 / 4) < 1e-9,
+    String(timelineNowRatio(hours, 18.5)),
+  );
+  check("a gap between windows does not show a now-line", timelineNowRatio(hours, 12.5) === null);
+  check(
+    "the final hour of an all-day window is positioned correctly",
+    Math.abs(timelineNowRatio([0, 1, 22, 23], 23.5) - 3.5 / 4) < 1e-9,
   );
 }
 

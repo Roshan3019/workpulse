@@ -1,5 +1,6 @@
 import { foldWeeklyDefaults } from "./availability";
-import type { AvailabilityStates, WeeklyDefault } from "./types";
+import { applyTimeOffOverlay } from "./time-off";
+import type { AvailabilityStates, Holiday, LeaveRequest, WeeklyDefault, WorkingHours } from "./types";
 
 /** The slice of the store this helper needs — both stores satisfy it. */
 export interface AvailabilityReader {
@@ -9,6 +10,10 @@ export interface AvailabilityReader {
     dates: string[],
   ): Promise<Record<string, AvailabilityStates>>;
   listWeeklyDefaults(orgId: string, userIds: string[]): Promise<Record<string, WeeklyDefault>>;
+  /** Optional so older test doubles and pre-migration stores keep working. */
+  listLeaveRequests?(orgId: string, filters?: { dates?: string[] }): Promise<LeaveRequest[]>;
+  listHolidays?(orgId: string, dates?: string[]): Promise<Holiday[]>;
+  listWorkingHours?(orgId: string, userIds: string[]): Promise<Record<string, WorkingHours>>;
 }
 
 /**
@@ -24,9 +29,24 @@ export async function loadFreeStates(
   userIds: string[],
   dates: string[],
 ): Promise<Record<string, AvailabilityStates>> {
-  const [stored, defaults] = await Promise.all([
+  const [stored, defaults, leave, holidays, workingHours] = await Promise.all([
     store.getAvailabilityStates(orgId, userIds, dates),
     store.listWeeklyDefaults(orgId, userIds),
+    store.listLeaveRequests?.(orgId, { dates }) ?? Promise.resolve([]),
+    store.listHolidays?.(orgId, dates) ?? Promise.resolve([]),
+    store.listWorkingHours?.(orgId, userIds) ?? Promise.resolve<Record<string, WorkingHours>>({}),
   ]);
-  return foldWeeklyDefaults(defaults, userIds, dates, stored);
+  const folded = foldWeeklyDefaults(defaults, userIds, dates, stored);
+  const out: Record<string, AvailabilityStates> = {};
+  for (const userId of userIds) {
+    out[userId] = applyTimeOffOverlay(
+      folded[userId] ?? {},
+      userId,
+      dates,
+      leave.filter((request) => request.userId === userId),
+      holidays,
+      workingHours[userId],
+    );
+  }
+  return out;
 }

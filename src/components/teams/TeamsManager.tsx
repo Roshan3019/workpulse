@@ -15,7 +15,7 @@ import { displayName } from "@/lib/format";
  */
 export function TeamsManager({ teams, members }: { teams: Team[]; members: Member[] }) {
   const router = useRouter();
-  const freelancers = useMemo(() => members.filter((m) => m.role === "member"), [members]);
+  const freelancers = useMemo(() => members, [members]);
   const [editing, setEditing] = useState<Team | "new" | null>(null);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);

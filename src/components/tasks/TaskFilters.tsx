@@ -61,13 +61,12 @@ export function TaskFilters({
         <option value="all">All statuses</option>
         <option value="pending">Pending</option>
         <option value="in_progress">In progress</option>
+        <option value="in_review">In review</option>
         <option value="done">Done</option>
       </select>
       <select name="assignee" defaultValue={params.assignee ?? "all"} className="rounded-full border border-line-2 bg-white px-4 py-2.5 text-sm font-semibold text-ink-2 outline-none">
-        <option value="all">All freelancers</option>
-        {members
-          .filter((m) => m.role === "member")
-          .map((m) => (
+        <option value="all">All teammates</option>
+        {members.map((m) => (
             <option key={m.userId} value={m.userId}>
               {displayName(m.profile.fullName)}
             </option>

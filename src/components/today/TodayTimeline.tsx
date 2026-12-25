@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import { hourLabel } from "@/lib/dates";
 import { clientColor } from "@/lib/client-color";
-import type { TimelineRow, TimelineSlot } from "@/lib/timeline";
+import { timelineNowRatio, type TimelineRow, type TimelineSlot } from "@/lib/timeline";
 
 const LABEL_MIN_HOURS = 3;
 
@@ -45,10 +45,8 @@ export function TodayTimeline({
 
   /* Position of the now-line inside the hours grid (viewer's own clock). */
   const nowFloat = now.getHours() + now.getMinutes() / 60;
-  const first = hours[0]!;
-  const last = hours[hours.length - 1]! + 1;
-  const nowRatio = (nowFloat - first) / (last - first);
-  const showNow = nowRatio >= 0 && nowRatio <= 1;
+  const nowRatio = timelineNowRatio(hours, nowFloat);
+  const showNow = nowRatio !== null;
 
   function assign(userId: string, hour: number) {
     const params = new URLSearchParams({ assign: "1", member: userId, date, hour: String(hour) });
@@ -80,7 +78,7 @@ export function TodayTimeline({
       {/* position:relative is load-bearing — the now-line is absolute and
           must be clipped by this scroller, not escape it (same rule as the grids). */}
       <div className="scroll-x px-4 py-3 sm:px-5">
-        <div className="min-w-[560px]">
+        <div className="min-w-[560px]" style={{ minWidth: Math.max(560, hours.length * 44 + 144) }}>
           {/* hour ruler */}
           <div className="flex pl-[96px] sm:pl-[144px]">
             {hours.map((h) => (
@@ -95,7 +93,7 @@ export function TodayTimeline({
               <div
                 aria-hidden="true"
                 className="timeline-now pointer-events-none absolute top-0 bottom-0 z-10 w-px bg-ink/70"
-                style={{ "--now": nowRatio } as CSSProperties}
+                style={{ "--now": nowRatio ?? 0 } as CSSProperties}
               >
                 <span className="absolute -top-0.5 left-1 rounded bg-ink px-1 py-px text-[9.5px] font-bold text-white">
                   now

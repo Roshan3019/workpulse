@@ -223,13 +223,9 @@ const OWNER = "11111111-1111-4111-8111-111111111111";
   const cleared = await store.getAvailabilityStates(DEMO_ORG_ID, [AARAV], dates);
   check("saving an empty day clears it", !cleared[AARAV][dates[0]]);
 
-  let memberBlocked = false;
-  try {
-    await store.saveAvailabilityStates(DEMO_ORG_ID, OWNER, dates[0], { 9: "free" });
-  } catch {
-    memberBlocked = true;
-  }
-  check("admins still cannot set availability", memberBlocked);
+  await store.saveAvailabilityStates(DEMO_ORG_ID, OWNER, dates[0], { 9: "free" });
+  const ownerAvailability = await store.getAvailabilityStates(DEMO_ORG_ID, [OWNER], dates);
+  check("owners and admins can set their own availability", A.cellState(ownerAvailability[OWNER][dates[0]], 9) === "free");
 
   check("both seeded teams map to real demo people", DEMO_USERS.length >= 6 && seeded.every((t) => t.memberIds.length > 0));
 

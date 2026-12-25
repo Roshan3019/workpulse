@@ -32,8 +32,6 @@ import type {
  */
 export { WORK_HOURS as PLAN_HOURS, WORK_FIRST_HOUR as PLAN_FIRST_HOUR, WORK_LAST_HOUR as PLAN_LAST_HOUR } from "./availability";
 
-import { WORK_HOURS } from "./availability";
-
 export type PlanState = "free" | "busy" | "unassigned" | "planned" | "planned-busy";
 
 /** A block in the editor before it has an id (or read back from the database). */
@@ -52,6 +50,18 @@ export const blockHours = (block: { startHour: number; endHour: number }): numbe
   for (let h = block.startHour; h < block.endHour; h += 1) out.push(h);
   return out;
 };
+
+/**
+ * Number of rendered columns a block covers. A shared grid can contain
+ * disjoint working windows, so hour arithmetic alone is not a width: count
+ * the actual columns in the block instead.
+ */
+export function blockColumnSpan(
+  block: { startHour: number; endHour: number },
+  hours: readonly number[],
+): number {
+  return hours.filter((hour) => hour >= block.startHour && hour < block.endHour).length;
+}
 
 export const blockLength = (block: { startHour: number; endHour: number }) =>
   Math.max(0, block.endHour - block.startHour);
@@ -120,6 +130,35 @@ export function removeHourFromBlocks(blocks: PlanDraft[], hour: number, date: st
   if (left > 0) rest.push({ ...inside, endHour: hour, minutes: leftMinutes });
   if (right > 0) rest.push({ ...inside, startHour: hour + 1, minutes: kept - leftMinutes });
   return normaliseBlocks(rest);
+}
+
+/**
+ * Keyboard-resize one end of a block without leaving the member's working
+ * window. `hours` is the actual painted window (including 23 for an end of
+ * 24), not a fixed legacy list. Shrinking also caps effort to the time that
+ * remains, just like removing a single hour does.
+ */
+export function resizePlanBlock(
+  block: PlanDraft,
+  direction: 1 | -1,
+  hours: readonly number[],
+): PlanDraft {
+  if (!hours.length) return block;
+  const lastHour = hours[hours.length - 1]!;
+  const maxEnd = Math.min(24, lastHour + 1);
+  const nextEnd = Math.min(
+    maxEnd,
+    Math.max(block.startHour + 1, block.endHour + direction),
+  );
+  if (nextEnd === block.endHour || nextEnd <= block.startHour) return block;
+
+  const covered = blockHours({ startHour: block.startHour, endHour: nextEnd });
+  if (covered.some((hour) => !hours.includes(hour))) return block;
+  return {
+    ...block,
+    endHour: nextEnd,
+    minutes: Math.min(block.minutes, (nextEnd - block.startHour) * 60),
+  };
 }
 
 /** Hours covered by any block on a date. */

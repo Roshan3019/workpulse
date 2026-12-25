@@ -2,6 +2,11 @@ import type {
   AppNotification,
   AvailabilityMap,
   AvailabilityStates,
+  Holiday,
+  LeaveRequest,
+  TaskComment,
+  TaskDeliveryLink,
+  WorkingHours,
   Invite,
   JoinLink,
   JoinRequest,
@@ -61,6 +66,23 @@ export interface TaskPlanFilters {
   dates?: string[];
 }
 
+export interface LeaveFilters {
+  userId?: string;
+  status?: LeaveRequest["status"] | "all";
+  dates?: string[];
+}
+
+export interface TimeOffInput {
+  startDate: string;
+  endDate: string;
+  note?: string | null;
+}
+
+export interface HolidayInput {
+  date: string;
+  name: string;
+}
+
 /**
  * Repository contract. Two implementations:
  *  - memory.ts   (demo mode, no backend required)
@@ -83,12 +105,30 @@ export interface DataStore {
   updateMemberRole(orgId: string, membershipId: string, role: OrgRole): Promise<void>;
   updateMemberCapacity(orgId: string, membershipId: string, capacity: number): Promise<void>;
   removeMember(orgId: string, membershipId: string): Promise<void>;
+  /** Update the signed-in member's global profile after verifying org membership. */
+  updateProfile(
+    orgId: string,
+    userId: string,
+    patch: { fullName?: string; avatarUrl?: string | null },
+  ): Promise<Profile>;
 
   // tasks ------------------------------------------------------------------
   listTasks(orgId: string, filters?: TaskFilters): Promise<Task[]>;
   createTask(orgId: string, input: Omit<Task, "id" | "orgId" | "createdAt">, actorId: string): Promise<Task>;
-  updateTask(orgId: string, taskId: string, patch: Partial<Task>): Promise<void>;
+  /** actorId is the signed-in member; Postgres uses auth.uid() for the same check. */
+  updateTask(orgId: string, taskId: string, patch: Partial<Task>, actorId: string): Promise<void>;
   deleteTask(orgId: string, taskId: string): Promise<void>;
+
+  // task comments and delivery links (org-visible within the studio) --------
+  listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]>;
+  addTaskComment(orgId: string, taskId: string, authorId: string, body: string): Promise<TaskComment>;
+  listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]>;
+  addTaskDeliveryLink(
+    orgId: string,
+    taskId: string,
+    createdBy: string,
+    input: { url: string; label?: string | null },
+  ): Promise<TaskDeliveryLink>;
 
   // teams ------------------------------------------------------------------
   listTeams(orgId: string): Promise<Team[]>;
@@ -108,6 +148,22 @@ export interface DataStore {
   getAvailabilityStates(orgId: string, userIds: string[], dates: string[]): Promise<Record<string, AvailabilityStates>>;
   /** Persist one day of tri-state availability. Empty map deletes the row. */
   saveAvailabilityStates(orgId: string, userId: string, date: string, states: Record<number, SlotState>): Promise<void>;
+
+  // leave, holidays and each member's working window ------------------------
+  listLeaveRequests(orgId: string, filters?: LeaveFilters): Promise<LeaveRequest[]>;
+  requestLeave(orgId: string, userId: string, input: TimeOffInput): Promise<LeaveRequest>;
+  reviewLeaveRequest(
+    orgId: string,
+    requestId: string,
+    decision: "approved" | "rejected",
+    actorId: string,
+  ): Promise<void>;
+  listHolidays(orgId: string, dates?: string[]): Promise<Holiday[]>;
+  createHoliday(orgId: string, actorId: string, input: HolidayInput): Promise<Holiday>;
+  deleteHoliday(orgId: string, holidayId: string, actorId: string): Promise<void>;
+  getWorkingHours(orgId: string, userId: string): Promise<WorkingHours>;
+  listWorkingHours(orgId: string, userIds: string[]): Promise<Record<string, WorkingHours>>;
+  setWorkingHours(orgId: string, userId: string, input: Omit<WorkingHours, "configured">): Promise<void>;
 
   // invites ----------------------------------------------------------------
   listInvites(orgId: string): Promise<Invite[]>;
@@ -312,6 +368,12 @@ export interface MemoryDatabase {
   weeklyDefaults: Record<string, WeeklyDefault>;
   /** One entry per planned block; see `setTaskPlan` for the shape. */
   taskPlans: TaskPlan[];
+  leaveRequests: LeaveRequest[];
+  holidays: Holiday[];
+  /** key: `${orgId}:${userId}` — only explicitly configured windows. */
+  workingHours: Record<string, WorkingHours>;
+  taskComments: TaskComment[];
+  taskDeliveryLinks: TaskDeliveryLink[];
   /** The demo inbox; keyed the same way the real table is (dedupe_key). */
   notifications: AppNotification[];
   demoUsers: (Profile & { role: OrgRole; capacity: number })[];
@@ -480,6 +542,30 @@ export function seedMemory(): MemoryDatabase {
     // Seeded so the share flow is demoable without creating one first.
     weeklyDefaults: {},
     taskPlans,
+    leaveRequests: [],
+    holidays: [],
+    workingHours: {},
+    taskComments: [
+      {
+        id: "comment-t1-welcome",
+        orgId: org.id,
+        taskId: "t1",
+        authorId: U.aarav,
+        body: "The first two page directions are ready for review.",
+        createdAt: now,
+      },
+    ],
+    taskDeliveryLinks: [
+      {
+        id: "link-t1-brief",
+        orgId: org.id,
+        taskId: "t1",
+        url: "https://example.com/workpulse-brief",
+        label: "Client brief",
+        createdBy: U.aarav,
+        createdAt: now,
+      },
+    ],
     notifications: [],
     joinLinks: {
       [org.id]: {

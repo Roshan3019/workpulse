@@ -9,15 +9,11 @@ import type { SlotState } from "../types";
 export type ActionResult = { error?: string; ok?: boolean };
 
 /**
- * Persist one day of free hours for the signed-in member.
- * Admins/owners cannot save availability (blocked here *and* by a DB trigger).
+ * Persist one day of free hours for the signed-in person. Every organisation
+ * role can edit their own calendar, including owners and admins.
  */
 export async function saveAvailabilityAction(date: string, hours: number[]): Promise<ActionResult> {
   const session = await requireSession();
-
-  if (session.membership.role !== "member") {
-    return { error: "Availability is only tracked for members — admins don't set availability." };
-  }
 
   const parsed = availabilitySchema.safeParse({ date, hours });
   if (!parsed.success) return { error: "Invalid date or hours" };
@@ -41,9 +37,6 @@ export async function saveAvailabilityAction(date: string, hours: number[]): Pro
 /** Save several days at once (used by the "apply to weekdays" shortcut). */
 export async function bulkSaveAvailabilityAction(entries: { date: string; hours: number[] }[]): Promise<ActionResult> {
   const session = await requireSession();
-  if (session.membership.role !== "member") {
-    return { error: "Availability is only tracked for members." };
-  }
   const store = getStore();
   try {
     for (const entry of entries) {
@@ -72,9 +65,6 @@ export async function bulkSaveAvailabilityStatesAction(
   entries: { date: string; states: Record<number, SlotState> }[],
 ): Promise<ActionResult> {
   const session = await requireSession();
-  if (session.membership.role !== "member") {
-    return { error: "Availability is only tracked for members." };
-  }
   const store = getStore();
   try {
     for (const entry of entries) {

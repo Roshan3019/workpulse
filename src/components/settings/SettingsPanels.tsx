@@ -17,6 +17,7 @@ import {
   rotateJoinLinkAction,
 } from "@/lib/actions/joining";
 import { displayName } from "@/lib/format";
+import { markChecklistStep } from "@/components/layout/FirstRunChecklist";
 import {
   PLANS,
   type Invite,
@@ -86,7 +87,7 @@ export function InvitePanel({
   const router = useRouter();
   const [state, action, pending] = useActionState(async (_prev: ActionResult, formData: FormData) => {
     const result = await createInviteAction(formData);
-    if (result.ok) router.refresh();
+    if (result.ok) { markChecklistStep("wp_invite_used"); router.refresh(); }
     return result;
   }, initial);
   const [copied, setCopied] = useState<string | null>(null);

@@ -440,3 +440,49 @@
     margin-top: -9px;
   }
 }
+
+/* Phase 4 browser-persisted dark mode. The token overrides keep existing
+   components and keyboard focus styles intact; the surface overrides cover
+   the hard-coded paper cards used by the original studio board. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-brand: #a5b4fc;
+  --color-brand-dark: #c7d2fe;
+  --color-brand-soft: #272d52;
+  --color-brand-line: #46517d;
+  --color-ink: #e5e7eb;
+  --color-ink-2: #d1d5db;
+  --color-muted: #b6bfcc;
+  --color-faint: #9aa6b5;
+  --color-line: #374151;
+  --color-line-2: #4b5563;
+  --color-canvas: #0f172a;
+  --color-ok: #6ee7b7;
+  --color-ok-dark: #a7f3d0;
+  --color-ok-soft: #123c32;
+  --color-warn: #fcd34d;
+  --color-warn-dark: #fde68a;
+  --color-warn-soft: #3f3217;
+  --color-bad: #fca5a5;
+  --color-bad-dark: #fecaca;
+  --color-bad-soft: #451a1a;
+}
+html[data-theme="dark"] body { background-color: var(--color-canvas); color: var(--color-ink); }
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-\[\#f7f8fa\],
+html[data-theme="dark"] .bg-\[\#fafbfc\],
+html[data-theme="dark"] .bg-\[\#f4f5fa\],
+html[data-theme="dark"] .bg-\[\#f4f1ec\] { background-color: #1e293b; }
+html[data-theme="dark"] .bg-\[\#f7f8fa\],
+html[data-theme="dark"] .bg-\[\#fafbfc\] { background-color: #172033; }
+html[data-theme="dark"] .text-ink,
+html[data-theme="dark"] .text-ink-2 { color: var(--color-ink); }
+html[data-theme="dark"] .text-muted,
+html[data-theme="dark"] .text-faint { color: var(--color-muted); }
+html[data-theme="dark"] .border-line,
+html[data-theme="dark"] .border-line-2,
+html[data-theme="dark"] .divide-line > :not([hidden]) ~ :not([hidden]) { border-color: var(--color-line); }
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea { color: var(--color-ink); }
+html[data-theme="dark"] .card { background-color: #1e293b; border-color: var(--color-line); }

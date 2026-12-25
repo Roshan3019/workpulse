@@ -8,6 +8,8 @@ import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { ROLE_LABEL, isAdminRole, type NotificationFeed, type Session } from "@/lib/types";
 import { isNavActive } from "@/lib/nav";
 import { signOut } from "@/lib/actions/auth";
+import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { FirstRunChecklist } from "@/components/layout/FirstRunChecklist";
 
 const ICONS: Record<string, ReactNode> = {
   dashboard: (
@@ -101,6 +103,7 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/app/tasks", label: "Tasks", icon: "tasks" },
   { href: "/app/team", label: "Team", icon: "team" },
   { href: "/app/my-tasks", label: "My day", icon: "day" },
+  { href: "/app/availability", label: "Availability", icon: "availability" },
   { href: "/app/settings", label: "Settings", icon: "settings" },
 ];
 
@@ -157,6 +160,7 @@ export function AppShell({
         </div>
 
         <div className="border-t border-white/10 pt-3.5">
+          <div className="mb-2 flex justify-end"><ThemeToggle dark /></div>
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-medium text-white/85 capitalize">
               {session.organization.plan} plan
@@ -200,6 +204,7 @@ export function AppShell({
             <Logo subtitle={admin ? "Admin console" : "Freelancer view"} href="/app" />
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <ThemeToggle />
             <NotificationsBell feed={notifications} admin={admin} align="right" variant="icon" />
             <Avatar
               id={session.user.id}
@@ -230,6 +235,7 @@ export function AppShell({
         ) : null}
 
         <main className="mx-auto w-full max-w-[1120px] flex-1 px-4 py-6 sm:px-7 sm:py-8">
+          <FirstRunChecklist />
           {children}
         </main>
 

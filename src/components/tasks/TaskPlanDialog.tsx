@@ -6,18 +6,19 @@ import { Alert } from "@/components/ui/Modal";
 import { clearTaskPlanAction, saveTaskPlanAction } from "@/lib/actions/tasks";
 import { hourLabel } from "@/lib/dates";
 import {
-  PLAN_HOURS,
   blockHours,
   hourAfterDeadline,
   minutesLabel,
   normaliseBlocks,
   removeHourFromBlocks,
+  resizePlanBlock,
   withinDeadline,
   type PlanDraft,
 } from "@/lib/plans";
 import type { AvailabilityStates, TaskPlan } from "@/lib/types";
 import { clientColor } from "@/lib/client-color";
 import type { CSSProperties } from "react";
+import { hoursForWorkingHours } from "@/lib/working-hours";
 
 /*
  * "Plan my hours" — the member paints the hours they'll work on one task.
@@ -41,8 +42,6 @@ import type { CSSProperties } from "react";
  * "free" before they save, not after.
  */
 
-const PAINT = PLAN_HOURS;
-
 function findBlocks(plans: TaskPlan[], date: string): PlanDraft[] {
   return normaliseBlocks(
     plans
@@ -56,6 +55,7 @@ export function TaskPlanDialog({
   plans: initialPlans,
   availability,
   days: window14,
+  hours: requestedHours,
   open,
   onClose,
 }: {
@@ -76,10 +76,13 @@ export function TaskPlanDialog({
   availability: AvailabilityStates;
   /** The days the page loaded, in the viewer's timezone — the only days offered. */
   days: string[];
+  /** The member's configured working window, including evening hours. */
+  hours?: readonly number[];
   open: boolean;
   onClose: () => void;
 }) {
   const router = useRouter();
+  const paintHours = requestedHours?.length ? [...requestedHours] : hoursForWorkingHours(undefined);
   const [pending, startTransition] = useTransition();
   /*
    * Which day opens. A saved plan wins; then the task's start or due date —
@@ -264,13 +267,14 @@ export function TaskPlanDialog({
     setBlocks((prev) => {
       const hit = prev.find((b) => b.startHour <= hour && b.endHour > hour);
       if (!hit) return prev;
-      const nextEnd = Math.min(24, Math.max(hit.startHour + 1, hit.endHour + direction));
+      const resized = resizePlanBlock(hit, direction, paintHours);
+      if (resized === hit) return prev;
       /* Never stretch past the task's deadline — a block that would land
          after it is left exactly as it was. */
-      if (!withinDeadline(date, hit.startHour, nextEnd, task.deadline, task.dueTime)) return prev;
+      if (!withinDeadline(date, hit.startHour, resized.endHour, task.deadline, task.dueTime)) return prev;
       return normaliseBlocks([
         ...prev.filter((b) => b !== hit),
-        { ...hit, endHour: nextEnd },
+        resized,
       ]);
     });
     setSaved(null);
@@ -413,8 +417,15 @@ export function TaskPlanDialog({
               {totalMinutes ? ` · ${minutesLabel(totalMinutes)} of work` : ""}
             </span>
           </div>
-          <div className="grid grid-cols-12 gap-[3px]">
-            {PAINT.map((hour) => {
+          <div className="overflow-x-auto">
+            <div
+              className="grid w-full gap-[3px]"
+              style={{
+                gridTemplateColumns: `repeat(${paintHours.length}, minmax(0, 1fr))`,
+                minWidth: paintHours.length > 12 ? paintHours.length * 44 : undefined,
+              }}
+            >
+            {paintHours.map((hour) => {
               const block = blocks.find((b) => b.startHour <= hour && b.endHour > hour);
               const first = block && block.startHour === hour;
               const last = block && block.endHour === hour + 1;
@@ -473,6 +484,7 @@ export function TaskPlanDialog({
                 </button>
               );
             })}
+            </div>
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted">
             <span className="flex items-center gap-1.5">

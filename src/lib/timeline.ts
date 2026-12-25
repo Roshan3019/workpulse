@@ -26,6 +26,20 @@ export interface TimelineRow {
   sublabel: string;
 }
 
+/**
+ * Position the now-line by rendered column, not by the distance between the
+ * first and last clock hour. With disjoint working windows those differ: a
+ * gap between 9am and 6pm must not stretch the line across empty space.
+ * Returns null when the current hour is not one of the rendered columns.
+ */
+export function timelineNowRatio(hours: readonly number[], nowFloat: number): number | null {
+  if (!hours.length || !Number.isFinite(nowFloat)) return null;
+  const hour = Math.floor(nowFloat);
+  const index = hours.indexOf(hour);
+  if (index < 0) return null;
+  return (index + (nowFloat - hour)) / hours.length;
+}
+
 export interface TimelineInput {
   /** People to show, in order — already filtered by team if one is selected. */
   members: { userId: string; name: string }[];
