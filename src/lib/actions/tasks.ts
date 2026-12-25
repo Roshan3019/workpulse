@@ -166,10 +166,26 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
   // Assignment email is best-effort and immediate; the daily cron is the
   // guarantee. Mail failure must never turn a successful task save into an
   // error, and the pass is idempotent through notifications.emailed_at.
-  try {
-    await runEmailPass({ limit: 10 });
-  } catch {
-    /* no 0016/service-role configuration yet: the cron can retry later */
+  //
+  // Do not run the global oldest-first queue here. Its backlog can contain
+  // reminders for other tasks (and other studios), which used to make a new
+  // assignment send an old task's email and leave the new rows untouched.
+  // Only the people just saved on this task are eligible; the actor keeps the
+  // existing no-self-notification rule. `taskSchema` caps the list at 25, so
+  // this pass can cover every eligible row in one query.
+  const emailRecipientIds = assigneeIds.filter((id) => id !== session.user.id);
+  if (emailRecipientIds.length) {
+    try {
+      await runEmailPass({
+        limit: 25,
+        orgId,
+        taskId: savedId,
+        kind: "assigned",
+        userIds: emailRecipientIds,
+      });
+    } catch {
+      /* no 0016/service-role configuration yet: the cron can retry later */
+    }
   }
 
   refresh();

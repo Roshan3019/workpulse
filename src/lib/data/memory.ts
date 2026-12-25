@@ -37,6 +37,7 @@ import {
   type DataStore,
   type InviteLookup,
   type LeaveFilters,
+  type PendingEmailFilters,
   type PendingEmailRow,
   type PlanBlockInput,
   type TaskFilters,
@@ -1107,10 +1108,17 @@ export class MemoryStore implements DataStore {
      columns, so demo mode and production can never disagree about what
      "already emailed" means. */
 
-  async listPendingEmails(limit = 50): Promise<PendingEmailRow[]> {
+  async listPendingEmails(limit = 50, filters: PendingEmailFilters = {}): Promise<PendingEmailRow[]> {
+    const recipients = filters.userIds ? new Set(filters.userIds) : null;
     return db()
       .notifications.filter(
-        (n) => !n.emailedAt && (n.emailAttempts ?? 0) < MAX_EMAIL_ATTEMPTS,
+        (n) =>
+          !n.emailedAt &&
+          (n.emailAttempts ?? 0) < MAX_EMAIL_ATTEMPTS &&
+          (!filters.orgId || n.orgId === filters.orgId) &&
+          (!filters.taskId || n.taskId === filters.taskId) &&
+          (!filters.kind || n.kind === filters.kind) &&
+          (!recipients || recipients.has(n.userId)),
       )
       .slice()
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
@@ -1122,6 +1130,7 @@ export class MemoryStore implements DataStore {
         actorId: n.actorId,
         kind: n.kind,
         taskId: n.taskId,
+        dedupeKey: n.dedupeKey,
         attempts: n.emailAttempts ?? 0,
       }));
   }

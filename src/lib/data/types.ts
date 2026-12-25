@@ -254,11 +254,15 @@ export interface DataStore {
   /** Mark some — or, with ids omitted, all — of one person's rows read. */
   markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void>;
   /**
-   * The email queue: every org's un-emailed notification rows, oldest first,
-   * minus the ones that already used up their retries. Empty when 0016 is not
-   * applied (an empty queue, not a crash — the same contract as the bell).
+   * The email queue: un-emailed notification rows, oldest first, minus the
+   * ones that already used up their retries. Empty when 0016 is not applied
+   * (an empty queue, not a crash — the same contract as the bell).
+   *
+   * Save-time delivery supplies filters so one assignment cannot drain or
+   * send somebody else's backlog. An empty `userIds` array means no recipients,
+   * not an unfiltered query.
    */
-  listPendingEmails(limit?: number): Promise<PendingEmailRow[]>;
+  listPendingEmails(limit?: number, filters?: PendingEmailFilters): Promise<PendingEmailRow[]>;
   /**
    * Record one delivery attempt: `ok` sets `emailed_at` (the row leaves the
    * queue for good); a failure bumps `email_attempts` from the value the
@@ -277,6 +281,14 @@ export interface DataStore {
  */
 export const MAX_EMAIL_ATTEMPTS = 5;
 
+/** Optional restrictions for one email pass. */
+export interface PendingEmailFilters {
+  orgId?: string;
+  taskId?: string;
+  kind?: NotificationKind;
+  userIds?: string[];
+}
+
 /** One row of the email queue — just enough for the runner to resolve. */
 export interface PendingEmailRow {
   id: string;
@@ -287,6 +299,8 @@ export interface PendingEmailRow {
   actorId: string | null;
   kind: NotificationKind;
   taskId: string;
+  /** The row's idempotency key; reminders also carry the task deadline. */
+  dedupeKey: string;
   /** Failures so far (0016's `email_attempts`). */
   attempts: number;
 }

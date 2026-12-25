@@ -105,9 +105,25 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   ok('task dialog closes after acknowledgement', (await page.locator('#title').count()) === 0);
 
+  // A second assignment must not inherit the first save's disabled/success
+  // state. Reopening is a fresh dialog, not a manual page refresh.
+  await page.getByRole('button', { name: 'Assign new task', exact: true }).first().click();
+  await page.waitForTimeout(300);
+  ok('consecutive assignment starts with a blank form', (await page.locator('#title').inputValue()) === '');
+  ok('consecutive assignment is enabled without refresh', await page.getByRole('button', { name: 'Assign task', exact: true }).isEnabled());
+  await page.fill('#title', 'E2E Consecutive Task');
+  await page.fill('#client', 'ACME Co');
+  await page.locator('div.max-h-48 input[type="checkbox"]').first().check();
+  await page.fill('#estHours', '6');
+  await page.getByRole('button', { name: 'Assign task', exact: true }).click();
+  await page.waitForTimeout(2000);
+  ok('consecutive assignment saves without refresh', await page.getByText(/Task assigned\./).isVisible());
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+
   // 5. tasks page + filter
   await page.goto(BASE + '/app/tasks', { waitUntil: 'networkidle' });
   ok('tasks page lists task', await page.locator('text=E2E Smoke Task').first().isVisible());
+  ok('tasks page lists the consecutive task', await page.locator('text=E2E Consecutive Task').first().isVisible());
 
   // Editing a task with no deadline must leave the date blank, not silently
   // restore today (which would also invent a free-hours window).

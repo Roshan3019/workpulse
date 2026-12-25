@@ -30,7 +30,7 @@ type Props = {
   openOnMount?: boolean;
 };
 
-export function TaskDialog({
+function TaskDialogContent({
   members,
   teams = [],
   task,
@@ -39,7 +39,8 @@ export function TaskDialog({
   variant = "primary",
   prefill,
   openOnMount = false,
-}: Props) {
+  onReset,
+}: Props & { onReset: () => void }) {
   const [open, setOpen] = useState(openOnMount);
   const router = useRouter();
   const editing = Boolean(task);
@@ -58,6 +59,10 @@ export function TaskDialog({
       const qs = next.toString();
       router.replace(qs ? `${pathname}?${qs}` : pathname);
     }
+    // Remount the next time this dialog opens. useActionState and the
+    // uncontrolled inputs otherwise retain the previous successful result,
+    // including the disabled "Assigned ✓" button.
+    onReset();
   }
 
   const [state, action, pending] = useActionState(async (_prev: ActionResult, formData: FormData) => {
@@ -543,5 +548,22 @@ export function TaskDialog({
         </form>
       </Modal>
     </>
+  );
+}
+
+/**
+ * Keep the dialog's state in a keyed inner instance. Closing resets that
+ * instance, so a second new-task assignment starts with a fresh form and a
+ * fresh action state instead of requiring a page refresh.
+ */
+export function TaskDialog(props: Props) {
+  const [instance, setInstance] = useState(0);
+  return (
+    <TaskDialogContent
+      key={instance}
+      {...props}
+      openOnMount={props.openOnMount && instance === 0}
+      onReset={() => setInstance((value) => value + 1)}
+    />
   );
 }

@@ -37,6 +37,7 @@ import type {
   HolidayInput,
   InviteLookup,
   LeaveFilters,
+  PendingEmailFilters,
   PendingEmailRow,
   PlanBlockInput,
   TaskFilters,
@@ -1354,15 +1355,19 @@ export class SupabaseStore implements DataStore {
   }
 
   /** The notification email queue, oldest first. Empty before 0016 is applied. */
-  async listPendingEmails(limit = 50): Promise<PendingEmailRow[]> {
+  async listPendingEmails(limit = 50, filters: PendingEmailFilters = {}): Promise<PendingEmailRow[]> {
     const sb = await this.sb();
-    const { data, error } = await sb
+    if (filters.userIds && !filters.userIds.length) return [];
+    let query = sb
       .from("notifications")
-      .select("id, org_id, user_id, actor_id, kind, task_id, email_attempts, created_at")
+      .select("id, org_id, user_id, actor_id, kind, task_id, dedupe_key, email_attempts, created_at")
       .is("emailed_at", null)
-      .lt("email_attempts", MAX_EMAIL_ATTEMPTS)
-      .order("created_at", { ascending: true })
-      .limit(limit);
+      .lt("email_attempts", MAX_EMAIL_ATTEMPTS);
+    if (filters.orgId) query = query.eq("org_id", filters.orgId);
+    if (filters.taskId) query = query.eq("task_id", filters.taskId);
+    if (filters.kind) query = query.eq("kind", filters.kind);
+    if (filters.userIds) query = query.in("user_id", filters.userIds);
+    const { data, error } = await query.order("created_at", { ascending: true }).limit(limit);
     if (error) {
       if (isMissingTable(error) || isMissingSchema(error)) return [];
       fail(error, "load pending notification emails");
@@ -1374,6 +1379,7 @@ export class SupabaseStore implements DataStore {
       actorId: r.actor_id ?? null,
       kind: r.kind as PendingEmailRow["kind"],
       taskId: r.task_id,
+      dedupeKey: r.dedupe_key,
       attempts: Number(r.email_attempts ?? 0),
     }));
   }

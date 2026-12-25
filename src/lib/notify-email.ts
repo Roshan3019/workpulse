@@ -3,8 +3,9 @@ import "server-only";
 import { env } from "./env";
 import { getServiceStore } from "./data";
 import { escapeHtml, sendMail, deliveryMode, type DeliveryOutcome, type MailMessage } from "./mailer";
-import { noticeCopy } from "./notifications";
-import type { Task } from "./types";
+import { dueDateOf } from "./dates";
+import { assignedKey, dueSoonKey, dueTodayKey, noticeCopy } from "./notifications";
+import { assigneesOf, type Task } from "./types";
 import type { DataStore, PendingEmailRow } from "./data/types";
 
 /** Vercel cron sends exactly `Authorization: Bearer <CRON_SECRET>`. */
@@ -58,11 +59,42 @@ export interface EmailPassResult {
 
 export interface EmailPassOptions {
   limit?: number;
+  /** Optional queue scope used by the save-time assignment pass. */
+  orgId?: string;
+  taskId?: string;
+  kind?: PendingEmailRow["kind"];
+  userIds?: string[];
+  /** One clock for the whole pass. */
+  now?: Date;
   /** Primarily useful for tests and the cron's already-privileged store. */
   store?: DataStore;
 }
 
 const emptyCounts = (): EmailPassResult => ({ sent: 0, failed: 0, held: 0, skipped: 0 });
+
+/**
+ * A queued row is only worth sending while it still describes a live event.
+ * In particular, an old reminder must not become a surprising email when a
+ * new assignment happens: completed tasks and removed assignees are closed,
+ * and a reminder must still match the task's current deadline. A future
+ * reminder remains queued until its deadline; it is not closed early just
+ * because the sender is running before that reminder's usual window.
+ */
+export function isNotificationCurrent(
+  row: Pick<PendingEmailRow, "userId" | "kind" | "taskId" | "dedupeKey">,
+  task: Task,
+  opts: { now?: Date } = {},
+): boolean {
+  if (task.status === "done" || !assigneesOf(task).includes(row.userId)) return false;
+  if (row.kind === "assigned") return row.dedupeKey === assignedKey(task.id, row.userId);
+  if (!task.deadline) return false;
+  const expectedKey =
+    row.kind === "due_soon"
+      ? dueSoonKey(task.id, row.userId, task.deadline)
+      : dueTodayKey(task.id, row.userId, task.deadline);
+  if (row.dedupeKey !== expectedKey) return false;
+  return (opts.now ?? new Date()).getTime() < dueDateOf(task.deadline, task.dueTime).getTime();
+}
 
 /**
  * Deliver pending notification rows once, oldest first.
@@ -80,8 +112,15 @@ export async function runEmailPass(options: EmailPassOptions = {}): Promise<Emai
   // the queue pending instead of reading it and skipping every row forever.
   if (transport === "none" || transport === "supabase") return { ...emptyCounts(), noTransport: true };
 
+  if (options.userIds && !options.userIds.length) return emptyCounts();
   const store = options.store ?? getServiceStore();
-  const pending = await store.listPendingEmails(options.limit ?? 50);
+  const pending = await store.listPendingEmails(options.limit ?? 50, {
+    orgId: options.orgId,
+    taskId: options.taskId,
+    kind: options.kind,
+    userIds: options.userIds,
+  });
+  const now = options.now ?? new Date();
   const counts = emptyCounts();
   const byOrg = new Map<string, PendingEmailRow[]>();
   for (const row of pending) {
@@ -99,9 +138,11 @@ export async function runEmailPass(options: EmailPassOptions = {}): Promise<Emai
       const task = taskById.get(row.taskId);
       const recipient = memberById.get(row.userId);
       const email = recipient?.profile.email?.trim();
-      if (!task || !recipient || !email) {
-        // The task was deleted, or the person left the studio. Do not retry a
-        // row that can never be delivered; held records why the pass skipped it.
+      const current = task ? isNotificationCurrent(row, task, { now }) : false;
+      if (!task || !recipient || !email || !current) {
+        // The task was deleted/completed, the person left the studio or the
+        // task, or a reminder's deadline changed/passed. Do not retry a row
+        // that can never be delivered now; held records why it was closed.
         try {
           await store.markNotificationEmail(row.id, { ok: true, attempts: row.attempts });
           counts.held += 1;
