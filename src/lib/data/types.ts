@@ -8,6 +8,7 @@ import type {
   Member,
   Membership,
   MyJoinRequest,
+  NotificationKind,
   Organization,
   OrgRole,
   PlanTier,
@@ -196,6 +197,42 @@ export interface DataStore {
   listNotifications(orgId: string, userId: string, limit?: number): Promise<AppNotification[]>;
   /** Mark some — or, with ids omitted, all — of one person's rows read. */
   markNotificationsRead(orgId: string, userId: string, ids?: string[]): Promise<void>;
+  /**
+   * The email queue: every org's un-emailed notification rows, oldest first,
+   * minus the ones that already used up their retries. Empty when 0016 is not
+   * applied (an empty queue, not a crash — the same contract as the bell).
+   */
+  listPendingEmails(limit?: number): Promise<PendingEmailRow[]>;
+  /**
+   * Record one delivery attempt: `ok` sets `emailed_at` (the row leaves the
+   * queue for good); a failure bumps `email_attempts` from the value the
+   * caller read, so the give-up bound stays consistent without a read-modify
+   * race.
+   */
+  markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void>;
+  /** Every organisation id — the cron's sweep list. */
+  listOrgIds(): Promise<string[]>;
+}
+
+/**
+ * Delivery budget for the notification email channel (item 8). A rejected
+ * address stops being retried after this many failures; the partial index in
+ * migration 0016 uses the same number, so change both together.
+ */
+export const MAX_EMAIL_ATTEMPTS = 5;
+
+/** One row of the email queue — just enough for the runner to resolve. */
+export interface PendingEmailRow {
+  id: string;
+  orgId: string;
+  /** The recipient. */
+  userId: string;
+  /** The assigning admin; null for deadline reminders. */
+  actorId: string | null;
+  kind: NotificationKind;
+  taskId: string;
+  /** Failures so far (0016's `email_attempts`). */
+  attempts: number;
 }
 
 /* ==========================================================================

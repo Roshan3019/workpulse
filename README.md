@@ -81,6 +81,10 @@ NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJ...
 NEXT_PUBLIC_SITE_URL=http://localhost:8080
 NEXT_PUBLIC_DEMO_MODE=0
+# Server-only; required to process the notification email queue.
+SUPABASE_SERVICE_ROLE_KEY=eyJ...
+# Server-only; generate with `openssl rand -hex 32`.
+CRON_SECRET=replace-with-a-random-secret
 ```
 Restart `npm run dev` → the demo banner disappears, `/login` shows real Google + email/password, and
 signing up routes you to `/onboarding` to create your organization.
@@ -118,12 +122,20 @@ emailing off.
 1. Push this repo to GitHub.
 2. [vercel.com](https://vercel.com) → **Add New → Project** → import the repo. Framework is detected
    automatically (no build tweaks needed).
-3. **Environment Variables** — add the same four keys as `.env.local`, with
+3. **Environment Variables** — add the public Supabase/site keys plus the server-only
+   `SUPABASE_SERVICE_ROLE_KEY` and `CRON_SECRET` from `.env.local`, with
    `NEXT_PUBLIC_SITE_URL=https://yourdomain.com` and `NEXT_PUBLIC_DEMO_MODE=0`.
-4. Deploy, then add the production URL to:
+   To send assignment/deadline emails, also configure a real mail provider as described in
+   [docs/EMAIL.md](docs/EMAIL.md); without one, invitation links are still shown and the queue
+   explicitly records that no transport is configured.
+4. Apply **all** migrations in `supabase/migrations/` through `0016_notification_email.sql`, then
+   deploy. The `0016` migration adds the notification email queue columns and retry index.
+   The Vercel `crons` entry calls `/api/cron/notify-emails` daily at **04:00 UTC**; keep
+   `CRON_SECRET` identical across the deployed environments.
+5. Add the production URL to:
    - Supabase → Authentication → URL Configuration
    - Google Cloud → Authorized JavaScript origins
-5. (Recommended) add `www`/apex domain in Vercel → Settings → Domains. HTTPS is automatic.
+6. (Recommended) add `www`/apex domain in Vercel → Settings → Domains. HTTPS is automatic.
 
 **New to this?** [`docs/GO-LIVE.md`](docs/GO-LIVE.md) is a click-by-click Vercel walkthrough
 (Supabase → Google OAuth → Vercel → domain → smoke test), including the three things that

@@ -114,7 +114,7 @@ create policy notifications_insert_assigned on public.notifications
     -- The task belongs to this studio...
     and exists (
       select 1 from public.tasks t
-      where t.id = task_id and t.org_id = notifications.org_id
+      where t.id = notifications.task_id and t.org_id = notifications.org_id
     )
     -- ...the recipient is a member of this studio...
     and exists (
@@ -125,11 +125,11 @@ create policy notifications_insert_assigned on public.notifications
     and (
       exists (
         select 1 from public.tasks t
-        where t.id = task_id and t.assignee_id = notifications.user_id
+        where t.id = notifications.task_id and t.assignee_id = notifications.user_id
       )
       or exists (
         select 1 from public.task_assignees a
-        where a.task_id = task_id and a.user_id = notifications.user_id
+        where a.task_id = notifications.task_id and a.user_id = notifications.user_id
       )
     )
   );
@@ -147,7 +147,7 @@ create policy notifications_insert_reminder on public.notifications
     -- The key must be the format the rules produce, deadline included — a
     -- hand-written key for a different day simply does not match.
     and dedupe_key = kind || ':' || task_id || ':' || user_id || ':' || (
-      select t.deadline from public.tasks t where t.id = task_id
+      select t.deadline from public.tasks t where t.id = notifications.task_id
     )
     -- Coarse window (the precise 24h / 9am rules live in TypeScript): a live
     -- task, due, and within two days either side of today in the studio's
@@ -155,7 +155,7 @@ create policy notifications_insert_reminder on public.notifications
     -- reminders being minted for a task due next month.
     and exists (
       select 1 from public.tasks t
-      where t.id = task_id
+      where t.id = notifications.task_id
         and t.org_id = notifications.org_id
         and t.status <> 'done'
         and t.deadline is not null
@@ -170,11 +170,11 @@ create policy notifications_insert_reminder on public.notifications
     and (
       exists (
         select 1 from public.tasks t
-        where t.id = task_id and t.assignee_id = notifications.user_id
+        where t.id = notifications.task_id and t.assignee_id = notifications.user_id
       )
       or exists (
         select 1 from public.task_assignees a
-        where a.task_id = task_id and a.user_id = notifications.user_id
+        where a.task_id = notifications.task_id and a.user_id = notifications.user_id
       )
     )
   );

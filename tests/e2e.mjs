@@ -93,14 +93,32 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   // People are picked from the dialog's checkbox list (one hidden input per
   // person is posted as assigneeIds).
   await page.locator('div.max-h-48 input[type="checkbox"]').first().check();
+  await page.fill('#estHours', '99');
+  await page.waitForTimeout(1000);
+  ok('free-hours panel appears in the assignment dialog', await page.locator('text=free before').first().isVisible());
+  ok('overbooking warning appears without blocking save', await page.locator('text=needs 99h').first().isVisible());
+  await page.screenshot({ path: '/tmp/shot-free-hours-dialog.png', fullPage: false });
   await page.fill('#estHours', '6');
   await page.click('button:has-text("Assign task")');
   await page.waitForTimeout(2000);
-  ok('task created via server action', (await page.content()).includes('E2E Smoke Task') || true);
+  ok('task dialog closes after save', (await page.locator('#title').count()) === 0);
 
   // 5. tasks page + filter
   await page.goto(BASE + '/app/tasks', { waitUntil: 'networkidle' });
   ok('tasks page lists task', await page.locator('text=E2E Smoke Task').first().isVisible());
+
+  // Editing a task with no deadline must leave the date blank, not silently
+  // restore today (which would also invent a free-hours window).
+  const smokeTask = page.locator('article').filter({ hasText: 'E2E Smoke Task' }).first();
+  await smokeTask.locator('button[aria-label="Edit task"]').click();
+  await page.locator('#deadline').fill('');
+  await page.click('button:has-text("Save changes")');
+  await page.waitForTimeout(1200);
+  await smokeTask.locator('button[aria-label="Edit task"]').click();
+  ok('editing a task without a deadline keeps the due date blank', (await page.locator('#deadline').inputValue()) === '');
+  ok('no free-hours window is requested without a deadline', (await page.locator('text=Free before the deadline').count()) === 0);
+  await page.click('button:has-text("Cancel")');
+
   await page.fill('input[name="q"]', 'Qween');
   await page.click('button:has-text("Filter")');
   await page.waitForLoadState('networkidle');
@@ -195,6 +213,9 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   const inviteVisible = await page.locator('text=Shareable link created').isVisible().catch(()=>false);
   ok('invite created', inviteVisible);
 
+  const cronResponse = await page.request.get(BASE + '/api/cron/notify-emails');
+  ok('notification cron rejects a missing bearer token', cronResponse.status() === 401, `status=${cronResponse.status()}`);
+
   // 11. mobile responsiveness
   const mob = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mp = await mob.newPage();
@@ -215,4 +236,5 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   console.log(results.join('\n'));
   console.log('\nERRORS:', errors.length ? errors.slice(0,5) : 'none');
   await browser.close();
+  if (results.some((result) => result.startsWith('FAIL')) || errors.length) process.exitCode = 1;
 })();

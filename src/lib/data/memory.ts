@@ -26,7 +26,15 @@ import { assignedKey, reminderPlan } from "../notifications";
 import { busyStatesForPlans, normaliseBlocks, planDeadlineError } from "../plans";
 import { PLANS, assigneesOf, progressForStatus, statusFromProgress } from "../types";
 import { seedMemory, type MemoryDatabase } from "./types";
-import type { DataStore, InviteLookup, PlanBlockInput, TaskFilters, TaskPlanFilters } from "./types";
+import {
+  MAX_EMAIL_ATTEMPTS,
+  type DataStore,
+  type InviteLookup,
+  type PendingEmailRow,
+  type PlanBlockInput,
+  type TaskFilters,
+  type TaskPlanFilters,
+} from "./types";
 
 /**
  * In-memory store used by demo mode. Kept on globalThis so Next's dev
@@ -666,6 +674,9 @@ export class MemoryStore implements DataStore {
       id: randomUUID(),
       readAt: null,
       createdAt: new Date().toISOString(),
+      // The email channel starts every row pending (0016 defaults).
+      emailedAt: null,
+      emailAttempts: 0,
       ...row,
     });
   }
@@ -718,6 +729,41 @@ export class MemoryStore implements DataStore {
         n.readAt = readAt;
       }
     }
+  }
+
+  /* The email channel (item 8) — same contracts as the real table's 0016
+     columns, so demo mode and production can never disagree about what
+     "already emailed" means. */
+
+  async listPendingEmails(limit = 50): Promise<PendingEmailRow[]> {
+    return db()
+      .notifications.filter(
+        (n) => !n.emailedAt && (n.emailAttempts ?? 0) < MAX_EMAIL_ATTEMPTS,
+      )
+      .slice()
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .slice(0, limit)
+      .map((n) => ({
+        id: n.id,
+        orgId: n.orgId,
+        userId: n.userId,
+        actorId: n.actorId,
+        kind: n.kind,
+        taskId: n.taskId,
+        attempts: n.emailAttempts ?? 0,
+      }));
+  }
+
+  async markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void> {
+    const row = db().notifications.find((n) => n.id === id);
+    if (!row) return;
+    if (outcome.ok) row.emailedAt = new Date().toISOString();
+    else row.emailAttempts = outcome.attempts + 1;
+  }
+
+  async listOrgIds(): Promise<string[]> {
+    const d = db();
+    return [...new Set([d.org.id, ...d.orgs.map((o) => o.id), ...d.memberships.map((m) => m.orgId)])];
   }
 
   async listInvites(orgId: string): Promise<Invite[]> {

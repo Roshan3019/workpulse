@@ -59,9 +59,11 @@ Every table should have `rowsecurity = true`.
 | **Project URL** (`https://xxxx.supabase.co`) | `NEXT_PUBLIC_SUPABASE_URL` |
 | **anon / public** key | `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
 
-> The **`service_role` key** is NOT needed by the app. Never put it in Vercel's environment
-> variables — if it ever leaks, anyone can read every customer's data. (The optional invite-email
-> feature stores it *inside Postgres* instead — see §8.)
+> Keep the **`service_role` key server-only**: put it in `SUPABASE_SERVICE_ROLE_KEY`, never in a
+> `NEXT_PUBLIC_*` variable. The notification cron and email runner use it to process the queue;
+> the optional invite-email fallback may use it too. If it ever leaks, anyone can bypass RLS and
+> read every customer's data. The older Postgres-side invite-email route instead stores its copy
+> *inside Postgres* (see §8).
 
 ---
 
@@ -223,13 +225,18 @@ provider's answer afterwards, so a failure is never silent.
 
 > The older Postgres-side route (`public.set_setting('service_role_key', …)` plus
 > a trigger on `invites`) still exists from `0003` and is harmless, but it cannot
-> beat Supabase's own delivery limits. Prefer `RESEND_API_KEY`, or configure
-> **Authentication → Emails → SMTP Settings** and set
-> `SUPABASE_SERVICE_ROLE_KEY` — see `docs/EMAIL.md`.
+> beat Supabase's own delivery limits. Prefer `RESEND_API_KEY` or `BREVO_API_KEY`,
+> or configure **Authentication → Emails → SMTP Settings**. Keep
+> `SUPABASE_SERVICE_ROLE_KEY` server-only and set `CRON_SECRET` for notification
+> delivery — see `docs/EMAIL.md`.
 
 ---
 
 ### Database update for this build
+
+For the notification email queue, apply **`0016_notification_email.sql`** as well. It adds
+`notifications.emailed_at`, `notifications.email_attempts`, and the pending-email retry index.
+It is idempotent and leaves the existing notification bell policies unchanged.
 
 The task-hours feature needs migration **`0011_task_plans.sql`** (a `task_plans`
 table, its policies, two functions and two triggers). It is idempotent — run it
@@ -351,8 +358,8 @@ backs look broken rather than erroring:
 > That card appears when the app asks for a column or table the database does
 > not have yet — almost always a migration that has not been run. Open
 > **Supabase → SQL Editor**, paste the newest file from
-> `supabase/migrations/` (highest number), run it, and reload. `0010` is the
-> current last one; it is what introduces multi-person task assignment.
+> `supabase/migrations/` (highest number), run it, and reload. `0016_notification_email.sql`
+> is the current last one; it adds the notification email queue columns and retry index.
 >
 > You can confirm which ones have run: **Supabase → Database → Migrations**
 > lists them by name (`teams`, `availability_states`, `join_link_and_requests`,
@@ -373,6 +380,12 @@ backs look broken rather than erroring:
 | `0008_availability_default.sql` | the weekly default | **My usual week** errors |
 | `0009_join_request_details.sql` | admins can see *who* asked; `my_join_requests()` | the inbox says "No name given", and the join page cannot tell a waiting requester apart from a new one |
 | `0010_multi_assign_tasks.sql` | `task_assignees` (a task can be shared), visibility for everyone on it, 10-seat free plan | a shared task is only visible to its lead, and the free plan stays at 5 seats |
+| `0011_task_plans.sql` | task hour plans and release triggers | planning hours are unavailable |
+| `0012_notifications.sql` | notification bell rows and policies | the bell has no persisted rows |
+| `0013_progress_status_and_team_names.sql` | progress/status and team-name updates | those updates are unavailable |
+| `0014_guard_task_plan_deadline.sql` | task/plan deadline protection | invalid deadline changes can be accepted |
+| `0015_week_confirms.sql` | week confirmation rows and member policies | confirming a week is unavailable |
+| `0016_notification_email.sql` | notification email delivery columns and retry index | the email queue cannot run |
 
 The `hours` column on `availability` is still present on purpose: `0006` keeps
 it in sync from `states` so older read paths stay correct. It can be dropped

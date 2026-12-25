@@ -7,6 +7,9 @@ import { memberProgressSchema, taskSchema, teamSchema } from "../validation";
 import { assigneesOf, isAdminRole, progressForStatus, statusFromProgress, type Task } from "../types";
 import { resolveTaskTeam, STUDIO_WIDE } from "../task-teams";
 import { busyStatesForPlans, normaliseBlocks, planDeadlineError, validatePlanBlock } from "../plans";
+import { runEmailPass } from "../notify-email";
+import { datesBetween, freeHoursInWindow, isISODate } from "../free-before-deadline";
+import { loadFreeStates } from "../load-availability";
 
 export type ActionResult = { error?: string; ok?: boolean; message?: string };
 
@@ -155,12 +158,79 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
     /* no 0012 yet, or a transient write failure: the task itself is saved */
   }
 
+  // Assignment email is best-effort and immediate; the daily cron is the
+  // guarantee. Mail failure must never turn a successful task save into an
+  // error, and the pass is idempotent through notifications.emailed_at.
+  try {
+    await runEmailPass({ limit: 10 });
+  } catch {
+    /* no 0016/service-role configuration yet: the cron can retry later */
+  }
+
   refresh();
   /*
    * The dialog closes on `ok`, so a warning still has to travel back to the
    * person who caused it. Admins get the "only under Team 2" note here.
    */
   return { ok: true, message: teamChoice.warning ?? undefined };
+}
+
+export type FreeHoursActionResult = ActionResult & { hours?: Record<string, number> };
+
+/**
+ * Free working hours for the people selected in the assignment dialog.
+ *
+ * The window is inclusive. Only people who are actually members of this
+ * studio are queried, and the date range is capped by datesBetween so a stale
+ * or hand-crafted request cannot cause an unbounded availability read.
+ */
+export async function freeHoursBeforeDeadlineAction(
+  userIds: string[],
+  from: string,
+  to: string,
+): Promise<FreeHoursActionResult> {
+  const session = await requireAdmin();
+  if (!Array.isArray(userIds) || userIds.length === 0 || userIds.length > 50) {
+    return { error: "Pick between 1 and 50 people" };
+  }
+  const ids = [...new Set(userIds)];
+  // UUIDs are the normal shape; the slightly wider safe shape also keeps
+  // local/demo fixtures usable without allowing arbitrary query fragments.
+  if (ids.some((id) => typeof id !== "string" || !/^[A-Za-z0-9-]{1,50}$/.test(id))) {
+    return { error: "Invalid person selected" };
+  }
+  if (!isISODate(from) || !isISODate(to)) return { error: "Use YYYY-MM-DD dates" };
+  if (from > to) return { error: "The start date must be on or before the due date" };
+
+  const store = getStore();
+  const orgId = session.organization.id;
+  try {
+    const members = await store.listMembers(orgId);
+    const memberIds = new Set(members.map((member) => member.userId));
+    const selected = ids.filter((id) => memberIds.has(id));
+    if (!selected.length) return { ok: true, hours: {} };
+    const dates = datesBetween(from, to);
+    if (!dates.length) return { ok: true, hours: {} };
+
+    const [states, plans] = await Promise.all([
+      loadFreeStates(store, orgId, selected, dates),
+      store.listTaskPlans(orgId, { userIds: selected, dates }),
+    ]);
+    const hours = Object.fromEntries(
+      selected.map((userId) => [
+        userId,
+        freeHoursInWindow(
+          states[userId] ?? {},
+          plans.filter((plan) => plan.userId === userId),
+          from,
+          to,
+        ),
+      ]),
+    );
+    return { ok: true, hours };
+  } catch (error) {
+    return { error: (error as Error).message || "Could not load free hours" };
+  }
 }
 
 export async function deleteTaskAction(taskId: string): Promise<ActionResult> {

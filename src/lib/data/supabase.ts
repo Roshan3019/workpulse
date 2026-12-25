@@ -25,9 +25,11 @@ import type {
   WeeklyDefault,
   WeekConfirm,
 } from "../types";
+import { MAX_EMAIL_ATTEMPTS } from "./types";
 import type {
   DataStore,
   InviteLookup,
+  PendingEmailRow,
   PlanBlockInput,
   TaskFilters,
   TaskPlanFilters,
@@ -174,8 +176,16 @@ function fail(error: { message: string } | null, context: string): void {
 export class SupabaseStore implements DataStore {
   readonly kind = "supabase" as const;
 
+  /**
+   * The normal store uses the request's cookie-bound client. The cron and the
+   * server-side email runner inject a service-role client instead: member RLS
+   * deliberately cannot read other people's notification rows or update the
+   * email delivery columns.
+   */
+  constructor(private readonly client?: Awaited<ReturnType<typeof createSupabaseServerClient>>) {}
+
   private async sb() {
-    return createSupabaseServerClient();
+    return this.client ?? createSupabaseServerClient();
   }
 
   async getOrg(orgId: string): Promise<Organization | null> {
@@ -1045,6 +1055,54 @@ export class SupabaseStore implements DataStore {
     if (ids && ids.length) query = query.in("id", ids);
     const { error } = await query;
     if (error && !isMissingTable(error)) fail(error, "mark notifications read");
+  }
+
+  /** The notification email queue, oldest first. Empty before 0016 is applied. */
+  async listPendingEmails(limit = 50): Promise<PendingEmailRow[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("notifications")
+      .select("id, org_id, user_id, actor_id, kind, task_id, email_attempts, created_at")
+      .is("emailed_at", null)
+      .lt("email_attempts", MAX_EMAIL_ATTEMPTS)
+      .order("created_at", { ascending: true })
+      .limit(limit);
+    if (error) {
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "load pending notification emails");
+    }
+    return ((data ?? []) as Row[]).map((r) => ({
+      id: r.id,
+      orgId: r.org_id,
+      userId: r.user_id,
+      actorId: r.actor_id ?? null,
+      kind: r.kind as PendingEmailRow["kind"],
+      taskId: r.task_id,
+      attempts: Number(r.email_attempts ?? 0),
+    }));
+  }
+
+  /** Mark a delivered row, or record one failed delivery attempt. */
+  async markNotificationEmail(id: string, outcome: { ok: boolean; attempts: number }): Promise<void> {
+    const sb = await this.sb();
+    const patch = outcome.ok
+      ? { emailed_at: new Date().toISOString() }
+      : { email_attempts: outcome.attempts + 1 };
+    const { error } = await sb.from("notifications").update(patch).eq("id", id);
+    if (error && !isMissingTable(error) && !isMissingSchema(error)) {
+      fail(error, "mark notification email");
+    }
+  }
+
+  /** Every organisation, including an empty one, for the cron's sweep. */
+  async listOrgIds(): Promise<string[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb.from("organizations").select("id").order("id", { ascending: true });
+    if (error) {
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "list organisations for notification cron");
+    }
+    return [...new Set(((data ?? []) as Row[]).map((r) => String(r.id)))];
   }
 
   async getJoinLink(orgId: string): Promise<JoinLink> {

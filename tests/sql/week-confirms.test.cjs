@@ -73,9 +73,10 @@ const asUser = async (db, userId) => {
       fs.readFileSync(path.join(ROOT, "supabase/migrations", file), "utf8").replace(/^create extension.*$/m, ""),
     );
   }
-  await check("every migration applies cleanly, 0001 through 0015", async () => {
+  await check("every migration applies cleanly, 0001 through 0016", async () => {
     assert(files.includes("0015_week_confirms.sql"), "0015 missing");
-    assert(files[files.length - 1] === "0015_week_confirms.sql", `last file is ${files[files.length - 1]}`);
+    assert(files.includes("0016_notification_email.sql"), "0016 missing");
+    assert(files[files.length - 1] === "0016_notification_email.sql", `last file is ${files[files.length - 1]}`);
     return `${files.length} files`;
   });
 

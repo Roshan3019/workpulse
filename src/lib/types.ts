@@ -271,6 +271,15 @@ export interface AppNotification {
   dedupeKey: string;
   readAt: string | null;
   createdAt: string;
+  /**
+   * The email channel's own delivery flag (item 8) — deliberately separate
+   * from `readAt`, because opening the bell must not stop the email and the
+   * email must not mark the bell read. Optional: the bell never reads it, and
+   * a database without 0016 simply has no value to give.
+   */
+  emailedAt?: string | null;
+  /** Failed email tries; the sender gives up at MAX_EMAIL_ATTEMPTS. */
+  emailAttempts?: number;
 }
 
 /** What the bell renders: the row plus the copy built from its task. */

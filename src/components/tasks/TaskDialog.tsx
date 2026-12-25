@@ -3,10 +3,10 @@
 import { useActionState, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Modal, Alert } from "@/components/ui/Modal";
-import { saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
+import { freeHoursBeforeDeadlineAction, saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
 import { assigneesOf, progressForStatus, statusFromProgress, type Member, type Task, type Team } from "@/lib/types";
 import { resolveTaskTeam, teamsForUser, STUDIO_WIDE } from "@/lib/task-teams";
-import { addDays, countdownLabel, todayISO, TIME_PRESETS } from "@/lib/dates";
+import { addDays, countdownLabel, shortDate, todayISO, TIME_PRESETS } from "@/lib/dates";
 import { displayName } from "@/lib/format";
 
 const initial: ActionResult = {};
@@ -70,12 +70,14 @@ export function TaskDialog({
 
   const [progress, setProgress] = useState(task?.progress ?? 0);
   const [status, setStatus] = useState(task?.status ?? "pending");
+  const [estHours, setEstHours] = useState(task ? String(task.estHours) : "");
   useEffect(() => {
     if (open) {
       setProgress(task?.progress ?? 0);
       setStatus(task?.status ?? "pending");
+      setEstHours(task ? String(task.estHours) : "");
     }
-  }, [open, task?.progress, task?.status]);
+  }, [open, task?.progress, task?.status, task?.estHours]);
 
   /*
    * Who is on this task, and which team it lands on.
@@ -130,15 +132,53 @@ export function TaskDialog({
 
   // Live timing state so the dialog reflects what you pick, not a static default.
   const [startDate, setStartDate] = useState(prefill?.startDate ?? task?.startDate ?? todayISO());
-  const [dueDate, setDueDate] = useState(task?.deadline ?? todayISO());
+  const [dueDate, setDueDate] = useState(task ? task.deadline ?? "" : todayISO());
   const [dueTime, setDueTime] = useState(task?.dueTime ?? "18:00");
 
   useEffect(() => {
     if (!open) return;
     setStartDate(prefill?.startDate ?? task?.startDate ?? todayISO());
-    setDueDate(task?.deadline ?? todayISO());
+    setDueDate(task ? task.deadline ?? "" : todayISO());
     setDueTime(task?.dueTime ?? "18:00");
   }, [open, task?.startDate, task?.deadline, task?.dueTime, prefill?.startDate]);
+
+  const [freeLoading, setFreeLoading] = useState(false);
+  const [freeHours, setFreeHours] = useState<Record<string, number>>({});
+  const freeFrom = startDate && startDate > todayISO() ? startDate : todayISO();
+
+  useEffect(() => {
+    if (!open) return;
+    if (!dueDate || !assigneeIds.length) {
+      setFreeHours({});
+      setFreeLoading(false);
+      return;
+    }
+
+    const from = freeFrom;
+    if (from > dueDate) {
+      setFreeHours(Object.fromEntries(assigneeIds.map((id) => [id, 0])));
+      setFreeLoading(false);
+      return;
+    }
+
+    let active = true;
+    setFreeLoading(true);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await freeHoursBeforeDeadlineAction(assigneeIds, from, dueDate);
+        if (!active) return;
+        setFreeHours(result.hours ?? {});
+      } catch {
+        if (active) setFreeHours({});
+      } finally {
+        if (active) setFreeLoading(false);
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, assigneeIds, dueDate, startDate]);
 
   /*
    * The preset chips highlight by *distance from today*, never by comparing
@@ -330,7 +370,8 @@ export function TaskDialog({
               min={0.25}
               step={0.25}
               required
-              defaultValue={task?.estHours ?? ""}
+              value={estHours}
+              onChange={(event) => setEstHours(event.target.value)}
               placeholder="5"
             />
           </div>
@@ -353,7 +394,7 @@ export function TaskDialog({
                   id="startDate"
                   name="startDate"
                   type="date"
-                  defaultValue={task?.startDate ?? startDate}
+                  value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
               </div>
@@ -364,7 +405,7 @@ export function TaskDialog({
                   name="deadline"
                   type="date"
                   min="2000-01-01"
-                  defaultValue={task?.deadline ?? dueDate}
+                  value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
                 />
               </div>
@@ -374,7 +415,7 @@ export function TaskDialog({
                   id="dueTime"
                   name="dueTime"
                   type="time"
-                  defaultValue={task?.dueTime ?? "18:00"}
+                  value={dueTime}
                   onChange={(e) => setDueTime(e.target.value)}
                 />
               </div>
@@ -438,6 +479,37 @@ export function TaskDialog({
                 })}
               </div>
             </div>
+
+            {dueDate ? (
+              <div
+                className="mt-3 rounded-lg border border-[#f0dcbb] bg-[#fdf6ea] px-2.5 py-2 text-[#8a5a13]"
+                aria-live="polite"
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-[.06em]">
+                  Free before the deadline
+                </div>
+                {freeLoading ? <p className="mt-1 text-[11.5px]">Checking free hours…</p> : null}
+                {!freeLoading && Object.keys(freeHours).length ? (
+                  <div className="mt-1.5 space-y-1">
+                    {assigneeIds.map((id) => {
+                      const member = members.find((item) => item.userId === id);
+                      if (!member) return null;
+                      const name = displayName(member.profile.fullName);
+                      const free = freeHours[id] ?? 0;
+                      const estimate = Number(estHours);
+                      const needsMore = estHours !== "" && Number.isFinite(estimate) && estimate > free;
+                      const estimateLabel = Number.isFinite(estimate) ? String(estimate) : estHours;
+                      return (
+                        <div key={id} className="text-[11.5px] leading-relaxed">
+                          {name} {free}h free before {shortDate(dueDate)}
+                          {needsMore ? ` — needs ${estimateLabel}h` : ""}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
