@@ -4,10 +4,10 @@ import type { ReactNode } from "react";
 /* -------------------------------------------------------------------------- */
 /* Logo                                                                       */
 /* -------------------------------------------------------------------------- */
-export function LogoMark({ size = 40 }: { size?: number }) {
+export function LogoMark({ size = 40, tone = "light" }: { size?: number; tone?: "light" | "dark" }) {
   return (
     <span
-      className="grid place-items-center rounded-[9px] bg-ink"
+      className={`grid place-items-center rounded-[9px] ${tone === "dark" ? "bg-brand" : "bg-ink"}`}
       style={{ width: size, height: size }}
     >
       <svg
@@ -27,14 +27,33 @@ export function LogoMark({ size = 40 }: { size?: number }) {
   );
 }
 
-export function Logo({ subtitle, href = "/" }: { subtitle?: string; href?: string }) {
+export function Logo({
+  subtitle,
+  href = "/",
+  tone = "light",
+}: {
+  subtitle?: string;
+  href?: string;
+  /** "dark" sits on the ink side rail: white wordmark, brand mark. */
+  tone?: "light" | "dark";
+}) {
   return (
     <Link href={href} className="flex items-center gap-2.5">
-      <LogoMark />
+      <LogoMark tone={tone} />
       <span className="leading-tight">
-        <span className="block text-[17px] font-semibold tracking-[-0.025em]">WorkPulse</span>
+        <span
+          className={`block text-[17px] font-semibold tracking-[-0.025em] ${
+            tone === "dark" ? "text-white" : ""
+          }`}
+        >
+          WorkPulse
+        </span>
         {subtitle ? (
-          <span className="block text-[11px] font-normal text-faint">{subtitle}</span>
+          <span
+            className={`block text-[11px] font-normal ${tone === "dark" ? "text-white/55" : "text-faint"}`}
+          >
+            {subtitle}
+          </span>
         ) : null}
       </span>
     </Link>

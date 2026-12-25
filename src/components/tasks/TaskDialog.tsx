@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Modal, Alert } from "@/components/ui/Modal";
 import { saveTaskAction, type ActionResult } from "@/lib/actions/tasks";
 import { assigneesOf, progressForStatus, statusFromProgress, type Member, type Task, type Team } from "@/lib/types";
@@ -18,6 +18,15 @@ type Props = {
   triggerClassName?: string;
   triggerLabel?: string;
   variant?: "primary" | "icon";
+  /**
+   * Prefill for the timeline's "assign from a free slot" (item 21): the
+   * person and the day the slot belonged to. Paired with `openOnMount` and
+   * a remount-per-slot `key` from the page. (`prefill`, not `initial` —
+   * `initial` is this file's useActionState seed.)
+   */
+  prefill?: { assigneeId?: string; startDate?: string };
+  /** Open immediately — set when the dashboard was reached with ?assign=1. */
+  openOnMount?: boolean;
 };
 
 export function TaskDialog({
@@ -27,15 +36,33 @@ export function TaskDialog({
   triggerClassName,
   triggerLabel,
   variant = "primary",
+  prefill,
+  openOnMount = false,
 }: Props) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openOnMount);
   const router = useRouter();
   const editing = Boolean(task);
+
+  /*
+   * Closing after an assign-from-slot must also clear the ?assign=… params,
+   * or the next render would pop the dialog straight back open.
+   */
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  function close() {
+    setOpen(false);
+    if (openOnMount) {
+      const next = new URLSearchParams(searchParams);
+      for (const key of ["assign", "member", "date", "hour"]) next.delete(key);
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname);
+    }
+  }
 
   const [state, action, pending] = useActionState(async (_prev: ActionResult, formData: FormData) => {
     const result = await saveTaskAction(formData);
     if (result.ok) {
-      setOpen(false);
+      close();
       router.refresh();
     }
     return result;
@@ -88,9 +115,11 @@ export function TaskDialog({
 
   useEffect(() => {
     if (!open) return;
-    setAssigneeIds(assigneesOf(task ?? { assigneeId: null }));
+    setAssigneeIds(
+      prefill?.assigneeId ? [prefill.assigneeId] : assigneesOf(task ?? { assigneeId: null }),
+    );
     setTeamChoice(task?.teamId ?? null);
-  }, [open, task]);
+  }, [open, task, prefill?.assigneeId]);
 
   function toggleAssignee(userId: string) {
     setAssigneeIds((prev) =>
@@ -100,16 +129,16 @@ export function TaskDialog({
   }
 
   // Live timing state so the dialog reflects what you pick, not a static default.
-  const [startDate, setStartDate] = useState(task?.startDate ?? todayISO());
+  const [startDate, setStartDate] = useState(prefill?.startDate ?? task?.startDate ?? todayISO());
   const [dueDate, setDueDate] = useState(task?.deadline ?? todayISO());
   const [dueTime, setDueTime] = useState(task?.dueTime ?? "18:00");
 
   useEffect(() => {
     if (!open) return;
-    setStartDate(task?.startDate ?? todayISO());
+    setStartDate(prefill?.startDate ?? task?.startDate ?? todayISO());
     setDueDate(task?.deadline ?? todayISO());
     setDueTime(task?.dueTime ?? "18:00");
-  }, [open, task?.startDate, task?.deadline, task?.dueTime]);
+  }, [open, task?.startDate, task?.deadline, task?.dueTime, prefill?.startDate]);
 
   /*
    * The preset chips highlight by *distance from today*, never by comparing
@@ -132,7 +161,7 @@ export function TaskDialog({
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Edit task"
-          className={triggerClassName ?? "grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#f8f6f3] hover:text-ink"}
+          className={triggerClassName ?? "grid h-9 w-9 place-items-center rounded-lg text-muted transition hover:bg-[#f5f6f9] hover:text-ink"}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 20h9" />
@@ -150,7 +179,7 @@ export function TaskDialog({
 
       <Modal
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={close}
         title={editing ? "Edit task" : "Assign new task"}
         subtitle="Estimate, schedule and assign in one go. Workload bars update instantly."
         wide
@@ -218,7 +247,7 @@ export function TaskDialog({
                     <label
                       key={m.userId}
                       className={`flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 transition-colors ${
-                        checked ? "bg-[#faf7f3]" : "hover:bg-[#f8f6f3]"
+                        checked ? "bg-[#faf7f3]" : "hover:bg-[#f5f6f9]"
                       }`}
                     >
                       <input
@@ -307,7 +336,7 @@ export function TaskDialog({
           </div>
 
           {/* ---- timing: start → due, with a live countdown ---- */}
-          <div className="rounded-xl border border-line bg-[#fbfaf8] p-3.5">
+          <div className="rounded-xl border border-line bg-[#f7f8fa] p-3.5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
               <span className="label !mb-0">Timing</span>
               {timingSummary ? (
@@ -376,7 +405,7 @@ export function TaskDialog({
                       className={`chip h-8 rounded-[8px] border px-2.5 text-[12px] font-medium transition ${
                         active
                           ? "border-brand bg-brand text-white"
-                          : "border-line-2 bg-white text-muted hover:border-[#c9c2b6] hover:text-ink"
+                          : "border-line-2 bg-white text-muted hover:border-[#c3cad3] hover:text-ink"
                       }`}
                     >
                       {option.label}
@@ -400,7 +429,7 @@ export function TaskDialog({
                       className={`chip h-8 rounded-[8px] border px-2.5 text-[12px] font-medium transition ${
                         active
                           ? "border-brand bg-brand text-white"
-                          : "border-line-2 bg-white text-muted hover:border-[#c9c2b6] hover:text-ink"
+                          : "border-line-2 bg-white text-muted hover:border-[#c3cad3] hover:text-ink"
                       }`}
                     >
                       {preset.label.split(" · ")[1]}
@@ -474,7 +503,7 @@ export function TaskDialog({
           ) : null}
 
           <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={() => setOpen(false)} className="btn-outline">
+            <button type="button" onClick={close} className="btn-outline">
               Cancel
             </button>
             <button type="submit" disabled={pending} className="btn-primary">

@@ -111,7 +111,7 @@ export function NotificationsBell({
         aria-expanded={open}
         aria-haspopup="true"
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
-        className="relative flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[13px] font-normal text-muted transition-colors duration-150 hover:bg-[#faf8f5] hover:text-ink-2"
+        className="relative flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-[13px] font-normal text-white/65 transition-colors duration-150 hover:bg-white/10 hover:text-white"
       >
         <BellIcon />
         Notifications
@@ -156,7 +156,7 @@ export function NotificationsBell({
               <button
                 type="button"
                 onClick={readAll}
-                className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-[#f8f6f3] hover:text-ink"
+                className="rounded-md px-2 py-1 text-[11.5px] font-medium text-muted transition-colors hover:bg-[#f5f6f9] hover:text-ink"
               >
                 Mark all read
               </button>

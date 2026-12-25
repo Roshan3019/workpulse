@@ -4,6 +4,8 @@ import { dayLabel, hourLabel, shortDate, weekdayOf } from "@/lib/dates";
 import { WORK_FIRST_HOUR, WORK_HOURS, dayStates } from "@/lib/availability";
 import { displayName } from "@/lib/format";
 import { minutesLabel, type DayBlock } from "@/lib/plans";
+import { clientColor } from "@/lib/client-color";
+import type { CSSProperties } from "react";
 import type { AvailabilityStates, Member, PlannedBlock } from "@/lib/types";
 
 /**
@@ -172,7 +174,7 @@ export function TeamSlotGrid({
       title={title}
       subtitle={`${dayTitle(date, today)} · who is free, busy or not filled in`}
       action={
-        <Link href="/app/availability" className="btn-outline btn-sm">
+        <Link href="/app/planner#calendar" className="btn-outline btn-sm">
           Open calendar
         </Link>
       }
@@ -192,7 +194,7 @@ export function TeamSlotGrid({
               className={`flex h-11 flex-col items-center justify-center rounded-[8px] border text-center transition-colors duration-150 ${
                 active
                   ? "border-brand bg-brand text-white"
-                  : "border-line-2 bg-white text-ink-2 hover:border-[#c9c2b6] hover:bg-[#fbfaf8]"
+                  : "border-line-2 bg-white text-ink-2 hover:border-[#c3cad3] hover:bg-[#f7f8fa]"
               }`}
             >
               <span
@@ -219,7 +221,7 @@ export function TeamSlotGrid({
       ) : (
         <>
           {/* ---------------- the day at a glance ---------------- */}
-          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[#fbfaf8] px-3.5 py-2.5 text-[12.5px] text-muted">
+          <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl bg-[#f7f8fa] px-3.5 py-2.5 text-[12.5px] text-muted">
             <span>
               <b className="text-[15px] font-semibold tabular-nums text-ink">{total}</b>{" "}
               {total === 1 ? "person" : "people"} on the team
@@ -328,6 +330,11 @@ export function TeamSlotGrid({
                           } ${hit && hit.edge === "first" ? "z-10" : ""}`}
                           data-state={state}
                           data-plan={hit?.edge}
+                          style={
+                            hit
+                              ? ({ "--task-color": clientColor(hit.block.plans[0]?.taskClient).solid } as CSSProperties)
+                              : undefined
+                          }
                           tabIndex={hit ? 0 : undefined}
                           aria-label={
                             hit

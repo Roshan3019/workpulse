@@ -195,7 +195,7 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
                   onClick={() => setBrush(option.value)}
                   aria-pressed={brush === option.value}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
-                    brush === option.value ? "bg-[#f2efea] text-ink" : "text-muted hover:text-ink-2"
+                    brush === option.value ? "bg-[#eef1f4] text-ink" : "text-muted hover:text-ink-2"
                   }`}
                 >
                   <i className={`h-2 w-2 rounded-[3px] ${option.dot}`} aria-hidden="true" />
@@ -289,7 +289,7 @@ export function WeeklyDefaultEditor({ initial }: { initial: WeeklyDefault | null
                                 ? "bg-ok hover:bg-ok-dark"
                                 : state === "busy"
                                   ? "bg-bad/45 hover:bg-bad/60"
-                                  : "bg-[#f1eee9] ring-1 ring-inset ring-[#e6e1d9] hover:bg-[#eae5dd]"
+                                  : "bg-[#f1eee9] ring-1 ring-inset ring-[#e2e6eb] hover:bg-[#e7eaef]"
                             }`}
                           />
                         );

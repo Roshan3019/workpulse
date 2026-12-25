@@ -26,7 +26,7 @@ function StateAlerts({ state }: { state: ActionState }) {
   if (state?.ok && state.message) return <Alert tone="success">{state.message}</Alert>;
   if (state?.message) {
     return (
-      <p className="rounded-lg border border-line bg-[#fbfaf8] px-3 py-2.5 text-[12.5px] leading-relaxed text-muted">
+      <p className="rounded-lg border border-line bg-[#f7f8fa] px-3 py-2.5 text-[12.5px] leading-relaxed text-muted">
         {state.message}
       </p>
     );
@@ -56,7 +56,7 @@ export function GoogleButton({ label = "Continue with Google", next = "/app" }: 
   return (
     <a
       href={href}
-      className="flex h-11 w-full items-center justify-center gap-3 rounded-[8px] border border-line-2 bg-white px-4 text-[13.5px] font-medium transition-colors duration-150 hover:bg-[#fbfaf8]"
+      className="flex h-11 w-full items-center justify-center gap-3 rounded-[8px] border border-line-2 bg-white px-4 text-[13.5px] font-medium transition-colors duration-150 hover:bg-[#f7f8fa]"
     >
       <GoogleIcon />
       {label}
@@ -182,7 +182,7 @@ export function LoginForm({
             <form key={user.id} action={demoSignIn.bind(null, user.id)}>
               <button
                 type="submit"
-                className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left transition hover:border-line hover:bg-[#fbfaf8]"
+                className="flex w-full items-center gap-3 rounded-xl border border-transparent px-3 py-2.5 text-left transition hover:border-line hover:bg-[#f7f8fa]"
               >
                 <Avatar id={user.id} name={user.fullName} email={user.email} />
                 <span className="min-w-0 flex-1">

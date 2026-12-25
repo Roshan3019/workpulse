@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test:sql": "node tests/sql/invite-token.test.cjs",
     "test:auth": "node tests/auth-flow.test.cjs",
-    "test": "npm run test:sql && npm run test:invite && npm run test:join && npm run test:assign && npm run test:dates && npm run test:format && npm run test:supabase && npm run test:perf && npm run test:auth && npm run test:tasks && npm run test:plans && npm run test:teams && npm run test:notify && npm run test:sync && npm run test:deadline && npm run test:env && npm run test:workload && npm run test:demo && npm run test:reset && npm run test:copy",
+    "test": "npm run test:sql && npm run test:invite && npm run test:join && npm run test:assign && npm run test:dates && npm run test:format && npm run test:supabase && npm run test:perf && npm run test:auth && npm run test:tasks && npm run test:plans && npm run test:teams && npm run test:notify && npm run test:sync && npm run test:deadline && npm run test:env && npm run test:workload && npm run test:demo && npm run test:reset && npm run test:copy && npm run test:tokens && npm run test:nav && npm run test:timeline && npm run test:week",
     "test:invite": "node tests/sql/invite-link.test.cjs",
     "test:dates": "node tests/dates.test.cjs",
     "test:perf": "node tests/perf.test.cjs",
@@ -27,9 +27,15 @@
     "test:workload": "node tests/workload.test.cjs",
     "test:demo": "node tests/demo-data.test.cjs",
     "test:reset": "node tests/reset.test.cjs",
-    "test:copy": "node tests/ui-copy.test.cjs"
+    "test:copy": "node tests/ui-copy.test.cjs",
+    "test:tokens": "node tests/design-tokens.test.cjs",
+    "test:nav": "node tests/nav.test.cjs",
+    "test:timeline": "node tests/timeline.test.cjs",
+    "test:week": "node tests/week-confirm.test.cjs && node tests/sql/week-confirms.test.cjs"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/instrument-sans": "^5.3.1",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.45.4",
     "@vercel/analytics": "^2.0.1",

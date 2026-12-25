@@ -23,6 +23,7 @@ import type {
   TaskPlan,
   Team,
   WeeklyDefault,
+  WeekConfirm,
 } from "../types";
 import type {
   DataStore,
@@ -1150,6 +1151,47 @@ export class SupabaseStore implements DataStore {
         decidedAt: r.decided_at ?? null,
       };
     });
+  }
+
+  async listWeekConfirms(orgId: string, weekStart: string): Promise<WeekConfirm[]> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("week_confirms")
+      .select("*")
+      .eq("org_id", orgId)
+      .eq("week_start", weekStart);
+    fail(error, "list week confirms");
+    return ((data ?? []) as Row[]).map((r) => ({
+      orgId: r.org_id as string,
+      userId: r.user_id as string,
+      weekStart: r.week_start as string,
+      confirmedAt: r.confirmed_at as string,
+    }));
+  }
+
+  async upsertWeekConfirm(orgId: string, userId: string, weekStart: string): Promise<WeekConfirm> {
+    const sb = await this.sb();
+    const { data, error } = await sb
+      .from("week_confirms")
+      .upsert(
+        {
+          org_id: orgId,
+          user_id: userId,
+          week_start: weekStart,
+          confirmed_at: new Date().toISOString(),
+        },
+        { onConflict: "org_id,user_id,week_start" },
+      )
+      .select()
+      .single();
+    fail(error, "confirm week");
+    const r = data as Row;
+    return {
+      orgId: r.org_id as string,
+      userId: r.user_id as string,
+      weekStart: r.week_start as string,
+      confirmedAt: r.confirmed_at as string,
+    };
   }
 
   async approveJoinRequest(orgId: string, requestId: string): Promise<void> {

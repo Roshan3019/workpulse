@@ -4,35 +4,44 @@
    Design tokens
 --------------------------------------------------------------------------- */
 @theme {
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  /*
+   * "Studio day board" fonts (item 23): Bricolage Grotesque carries the
+   * headings, Instrument Sans everything else. Both come from @fontsource
+   * packages — the build host can't reach fonts.googleapis.com, and
+   * next/font/google would fail the build there.
+   */
+  --font-display: "Bricolage Grotesque Variable", "Bricolage Grotesque", Inter, sans-serif;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 
   /*
-   * Editorial and calm, as agreed: near-black text, warm neutral greys, one
-   * restrained accent (a deep terracotta — not the default indigo every
-   * generated app lands on), borders instead of shadow.
+   * "Studio day board" palette (approved mockup): cool paper background, near
+   * black ink, one indigo for actions, green = free, red = busy. Every text
+   * shade below is dark enough for WCAG AA on the canvas (≥ 4.5:1) — the
+   * design-tokens test computes the ratios and fails if one drifts.
    */
-  --color-brand: #b4552d;
-  --color-brand-dark: #96431f;
-  --color-brand-soft: #fbf1eb;
-  --color-brand-line: #f0dcd1;
+  --color-brand: #3a47d5;
+  --color-brand-dark: #2d38b8;
+  --color-brand-soft: #eef0fe;
+  --color-brand-line: #d9ddfb;
 
-  --color-ink: #171614;
-  --color-ink-2: #3d3a35;
-  --color-muted: #726d64;
-  --color-faint: #a09a90;
+  --color-ink: #151a23;
+  --color-ink-2: #3d4654;
+  --color-muted: #5b6575;
+  --color-faint: #667081;
 
-  --color-line: #e7e3dc;
-  --color-line-2: #dcd6cc;
-  --color-canvas: #faf9f6;
+  --color-line: #e2e6eb;
+  --color-line-2: #d3d9e0;
+  --color-canvas: #f4f6f8;
 
-  --color-ok: #3f8f63;
-  --color-ok-dark: #347a54;
-  --color-ok-soft: #edf6f0;
-  --color-warn: #c98a2b;
-  --color-warn-dark: #9c6a1d;
+  --color-ok: #138a63;
+  --color-ok-dark: #0f6e50;
+  --color-ok-soft: #e7f5ef;
+  --color-warn: #b47716;
+  --color-warn-dark: #8f5f10;
   --color-warn-soft: #fdf6e9;
-  --color-bad: #c2544a;
-  --color-bad-soft: #fbeeec;
+  --color-bad: #d9534a;
+  --color-bad-dark: #b23c34;
+  --color-bad-soft: #fcefee;
 
   --radius-xl2: 12px;
 }
@@ -40,6 +49,13 @@
 @layer base {
   html {
     -webkit-font-smoothing: antialiased;
+  }
+  /* Headings speak in Bricolage; the body stays in Instrument Sans. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
   }
   body {
     font-family: var(--font-sans);
@@ -50,7 +66,7 @@
     letter-spacing: -0.006em;
   }
   ::selection {
-    background: #f3ddd2;
+    background: #dfe3fd;
   }
   /* Consistent focus ring for keyboard users */
   :where(button, a, input, select, textarea):focus-visible {
@@ -94,10 +110,10 @@
     @apply bg-brand text-white hover:bg-brand-dark;
   }
   .btn-outline {
-    @apply border border-line-2 bg-white text-ink-2 hover:border-[#c9c2b6] hover:bg-[#fbfaf8];
+    @apply border border-line-2 bg-white text-ink-2 hover:border-[#c3cad3] hover:bg-[#f7f8fa];
   }
   .btn-ghost {
-    @apply text-ink-2 hover:bg-[#f2efea];
+    @apply text-ink-2 hover:bg-[#eef1f4];
   }
   .btn-sm {
     @apply px-3 py-1.5 text-[12.5px];
@@ -123,10 +139,10 @@
     @apply border-[#f5dfae] bg-warn-soft text-warn-dark;
   }
   .pill-red {
-    @apply border-[#f3c2c2] bg-bad-soft text-[#b91c1c];
+    @apply border-[#f6cfcf] bg-bad-soft text-bad-dark;
   }
   .pill-grey {
-    @apply border-line bg-[#f2efea] text-muted;
+    @apply border-line bg-[#eef1f4] text-muted;
   }
 
   .field label {
@@ -142,15 +158,17 @@
   }
   .h1 {
     @apply text-[24px] leading-[1.15] font-semibold tracking-[-0.021em] sm:text-[28px];
+    font-family: var(--font-display);
   }
   .h2 {
     @apply text-[16px] font-semibold tracking-[-0.011em];
+    font-family: var(--font-display);
   }
   .lede {
     @apply mt-1.5 max-w-[62ch] text-[13.5px] leading-relaxed text-muted;
   }
   .track {
-    @apply h-1.5 overflow-hidden rounded-full bg-[#eeeae3];
+    @apply h-1.5 overflow-hidden rounded-full bg-[#e9ecf1];
   }
   /*
    * Horizontal scroller. `position: relative` is load-bearing: absolutely
@@ -174,7 +192,7 @@
   height: 30px;
   border-radius: 7px;
   background: #f4f5fa;
-  box-shadow: inset 0 0 0 1px #e6e1d9;
+  box-shadow: inset 0 0 0 1px #e2e6eb;
 }
 .slot[data-state="free"] {
   background: var(--color-ok);
@@ -209,21 +227,22 @@
 }
 
 /* planned task blocks (dashboard + the member's own calendar) --------------
- * A block that belongs to a task reads as a *task*, not as plain "busy": the
- * same warm palette as the rest of the sheet, dark enough to carry the task
- * name in white. Planning hours also marks them busy (that is the client's
- * rule), so these two states are the busy cell with a name on it.
+ * A block that belongs to a task reads as a *task*, not as plain "busy" —
+ * and it wears its client's colour (one colour per client, item 22): the grid
+ * sets --task-color per block, falling back to the action indigo. Planning
+ * hours also marks them busy (that is the client's rule), so these two states
+ * are the busy cell with a name on it.
  */
 .slot[data-state="planned"],
 .slot[data-state="planned-busy"],
 .cell[data-state="planned"],
 .cell[data-state="planned-busy"] {
-  background: #8a4a2c;
+  background: var(--task-color, var(--color-brand));
   box-shadow: none;
 }
 .cell[data-state="planned"]:hover,
 .cell[data-state="planned-busy"]:hover {
-  background: #7a3f25;
+  background: color-mix(in oklab, var(--task-color, var(--color-brand)) 86%, black);
 }
 
 /* One continuous bar per block: the cells between the ends lose their gutter so
@@ -260,10 +279,10 @@
     box-shadow 0.15s ease;
 }
 .cell[data-state="unassigned"] {
-  box-shadow: inset 0 0 0 1px #e6e1d9;
+  box-shadow: inset 0 0 0 1px #e2e6eb;
 }
 .cell[data-state="unassigned"]:hover {
-  background: #eae5dd;
+  background: #e7eaef;
 }
 .cell[data-state="free"] {
   background: var(--color-ok);
@@ -279,7 +298,7 @@
 }
 /* Today's row gets a subtle tint instead of an outline on every cell. */
 .cell[data-selected="true"] {
-  box-shadow: inset 0 0 0 1.5px rgba(15, 17, 26, 0.28);
+  box-shadow: inset 0 0 0 1.5px rgba(21, 26, 35, 0.28);
 }
 .cell[data-readonly="true"] {
   cursor: default;
@@ -292,13 +311,13 @@
  * taken back out) with a red ring marking the problem.
  */
 .cell[data-deadline="past"]:disabled {
-  background: #f1efeb;
-  background-image: repeating-linear-gradient(45deg, transparent 0 5px, rgba(15, 17, 26, 0.05) 5px 10px);
-  box-shadow: inset 0 0 0 1px #e6e1d9;
+  background: #eef0f3;
+  background-image: repeating-linear-gradient(45deg, transparent 0 5px, rgba(21, 26, 35, 0.05) 5px 10px);
+  box-shadow: inset 0 0 0 1px #e2e6eb;
   cursor: not-allowed;
 }
 .cell[data-deadline="past"]:disabled:hover {
-  background-color: #f1efeb;
+  background-color: #eef0f3;
 }
 .cell[data-deadline="past"][data-state="planned"] {
   outline: 2px solid color-mix(in oklab, var(--color-bad) 75%, white);
@@ -308,6 +327,17 @@
   .cell {
     height: 34px;
     border-radius: 7px;
+  }
+}
+
+/* Now-line inside the Today timeline: measured from the name column, which
+   widens at the sm breakpoint — same switch the ruler uses. */
+.timeline-now {
+  left: calc(96px + (100% - 96px) * var(--now, 0));
+}
+@media (min-width: 640px) {
+  .timeline-now {
+    left: calc(136px + (100% - 136px) * var(--now, 0));
   }
 }
 
@@ -378,7 +408,7 @@
   border-radius: 50%;
   background: #fff;
   border: 3px solid var(--color-brand);
-  box-shadow: 0 1px 4px rgba(23, 22, 20, 0.20);
+  box-shadow: 0 1px 4px rgba(21, 26, 35, 0.20);
   transition:
     transform 0.12s ease,
     box-shadow 0.12s ease;
@@ -396,12 +426,12 @@
 .range:hover::-webkit-slider-thumb,
 .range:active::-webkit-slider-thumb {
   transform: scale(1.12);
-  box-shadow: 0 2px 8px rgba(180, 85, 45, 0.30);
+  box-shadow: 0 2px 8px rgba(58, 71, 213, 0.30);
 }
 .range:focus-visible::-webkit-slider-thumb {
   box-shadow:
-    0 0 0 4px rgba(180, 85, 45, 0.20),
-    0 1px 4px rgba(23, 22, 20, 0.20);
+    0 0 0 4px rgba(58, 71, 213, 0.20),
+    0 1px 4px rgba(21, 26, 35, 0.20);
 }
 @media (max-width: 640px) {
   .range::-webkit-slider-thumb {

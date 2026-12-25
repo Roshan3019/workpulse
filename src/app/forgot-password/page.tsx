@@ -33,7 +33,7 @@ export default async function ForgotPasswordPage() {
           </p>
           <ForgotPasswordForm />
           {env.demoMode ? (
-            <p className="mt-4 rounded-lg border border-line bg-[#fbfaf8] px-3 py-2.5 text-[12.5px] leading-relaxed text-muted">
+            <p className="mt-4 rounded-lg border border-line bg-[#f7f8fa] px-3 py-2.5 text-[12.5px] leading-relaxed text-muted">
               In the demo workspace, sign in by picking a user from the{" "}
               <Link href="/login" className="font-semibold text-brand">
                 sign-in page

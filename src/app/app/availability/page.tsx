@@ -1,9 +1,8 @@
 import { AvailabilityGrid } from "@/components/availability/AvailabilityGrid";
-import { MemberPicker } from "@/components/availability/MemberPicker";
-import { Avatar, Badge, EmptyState, Section } from "@/components/ui";
+import { Avatar, Badge, Section } from "@/components/ui";
+import { redirect } from "next/navigation";
 import { getStore } from "@/lib/data";
-import { orgMembers } from "@/lib/data/request-cache";
-import { nextDatesIn, shortDate } from "@/lib/dates";
+import { nextDatesIn } from "@/lib/dates";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { isAdminRole, type AvailabilityStates } from "@/lib/types";
 import { applyWeeklyDefault, countStates } from "@/lib/availability";
@@ -27,92 +26,13 @@ export default async function AvailabilityPage({
   const dates = nextDatesIn(14, tz);
   const today = dates[0];
   const admin = isAdminRole(session.membership.role);
-
-  /* ------------------------------ ADMIN VIEW ------------------------------- */
   /*
-   * The shape the client asked for: pick a person, read their whole week.
-   * Every day still honours that person's usual-week default and their
-   * free/busy/unassigned states, so nothing was lost in going back to this.
+   * The admin's read-only week moved to the Planner (item 24) — the member's
+   * own editable calendar is all that belongs here now.
    */
   if (admin) {
-    const [members, params] = await Promise.all([orgMembers(orgId), searchParams]);
-    const freelancers = members.filter((m) => m.role === "member");
-    const selectedId =
-      params.member && freelancers.some((m) => m.userId === params.member)
-        ? params.member
-        : freelancers[0]?.userId ?? "";
-
-    const selected = freelancers.find((m) => m.userId === selectedId);
-
-    const stored: Record<string, AvailabilityStates> = selectedId
-      ? await store.getAvailabilityStates(orgId, [selectedId], dates)
-      : {};
-    const weeklyDefault = selectedId ? await store.getWeeklyDefault(orgId, selectedId) : null;
-
-    // Stored days win; days with no row inherit that person's usual week.
-    const { states: shown } = applyWeeklyDefault(
-      weeklyDefault,
-      dates.slice(0, 14),
-      stored[selectedId] ?? {},
-    );
-    const freeThisWeek = dates
-      .slice(0, 7)
-      .reduce((sum, d) => sum + countStates(shown[d] ?? {}).free, 0);
-
-    return (
-      <div className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="h1">Who&apos;s free when</h1>
-            <p className="lede">
-              Green is free, red is booked, grey isn&apos;t filled in. View only — everyone keeps
-              their own calendar up to date.
-            </p>
-          </div>
-          {freelancers.length > 1 ? (
-            <MemberPicker members={freelancers} selected={selectedId} />
-          ) : null}
-        </div>
-
-        {!selected ? (
-          <div className="card">
-            <EmptyState
-              title="No freelancers yet"
-              hint="Availability appears here once you invite members to your team."
-              icon="📅"
-            />
-          </div>
-        ) : (
-          <Section
-            title={displayName(selected.profile.fullName)}
-            subtitle={`${freeThisWeek}h free over the next 7 days`}
-            action={
-              <div className="flex shrink-0 items-center gap-2">
-                <Badge tone="indigo">
-                  {shortDate(dates[0])} – {shortDate(dates[dates.length - 1])}
-                </Badge>
-                <Avatar
-                  id={selected.userId}
-                  name={selected.profile.fullName}
-                  email={selected.profile.email}
-                  src={selected.profile.avatarUrl}
-                  size={38}
-                />
-              </div>
-            }
-          >
-            <AvailabilityGrid
-              key={selectedId}
-              mode="read"
-              dates={dates.slice(0, 7)}
-              today={today}
-              initial={shown}
-              emptyHint="this teammate edits their own calendar."
-            />
-          </Section>
-        )}
-      </div>
-    );
+    const sp = await searchParams;
+    redirect(sp.member ? `/app/planner?member=${encodeURIComponent(sp.member)}` : "/app/planner");
   }
 
   /* --------------------------- MEMBER: editable ---------------------------- */

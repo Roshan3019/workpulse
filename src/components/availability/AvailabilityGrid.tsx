@@ -227,7 +227,7 @@ export function AvailabilityGrid({
             {([
               { value: "free", label: "Free", dot: "bg-ok", on: "bg-ok-soft text-ok-dark ring-1 ring-ok/40", ring: "ring-ok/40" },
               { value: "busy", label: "Busy", dot: "bg-bad/70", on: "bg-bad-soft text-[#991b1b] ring-1 ring-bad/30", ring: "ring-bad/30" },
-              { value: "unassigned", label: "Not filled in", dot: "bg-line-2", on: "bg-[#f8f6f3] text-ink-2 ring-1 ring-line-2", ring: "ring-line-2" },
+              { value: "unassigned", label: "Not filled in", dot: "bg-line-2", on: "bg-[#f5f6f9] text-ink-2 ring-1 ring-line-2", ring: "ring-line-2" },
             ] as const).map((option) => {
               const active = brush === option.value;
               return (
@@ -238,7 +238,7 @@ export function AvailabilityGrid({
                   aria-pressed={active}
                   title={`Paint ${option.label.toLowerCase()}`}
                   className={`inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold transition-colors duration-150 ${
-                    active ? option.on : "text-muted hover:bg-[#f8f6f3] hover:text-ink-2"
+                    active ? option.on : "text-muted hover:bg-[#f5f6f9] hover:text-ink-2"
                   }`}
                 >
                   <i className={`h-2.5 w-2.5 rounded-[3px] ${option.dot}`} aria-hidden="true" />
@@ -435,7 +435,7 @@ export function AvailabilityGrid({
             <div
               key={date}
               className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[12.5px] ${
-                touched ? "border-line bg-white" : "border-dashed border-line-2 bg-[#fbfaf8]"
+                touched ? "border-line bg-white" : "border-dashed border-line-2 bg-[#f7f8fa]"
               }`}
             >
               <span className="font-medium text-ink-2">

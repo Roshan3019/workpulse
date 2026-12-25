@@ -122,7 +122,7 @@ export function TeamGrid({
                   defaultValue={member.role}
                   disabled={!canChangeRole || pending || busyId === member.id}
                   onChange={(event) => run(member.id, () => changeRoleAction(member.id, event.target.value))}
-                  className="mt-1.5 w-full rounded-xl border border-line-2 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-brand disabled:cursor-not-allowed disabled:bg-[#faf9f6] disabled:text-faint"
+                  className="mt-1.5 w-full rounded-xl border border-line-2 bg-white px-3 py-2.5 text-sm font-semibold outline-none focus:border-brand disabled:cursor-not-allowed disabled:bg-[#f4f6f8] disabled:text-faint"
                 >
                   <option value="member">Member: own tasks and availability</option>
                   <option value="admin">Admin: manages people and tasks</option>
