@@ -85,9 +85,9 @@ interface NavItem {
 
 /*
  * The approved "studio day board" navigation (item 24). Admin: Today,
- * Planner, Tasks, Team, My day, Settings. Freelancer: Your day, Availability,
- * Settings. Teams lives on the Team page as a tab; the admin's read-only
- * week is the Planner.
+ * Dashboard (the week board), Tasks, Team, My day, Settings. Freelancer:
+ * Your day, Availability, Settings. Teams lives on the Team page as a tab;
+ * the admin's read-only week is the Dashboard item.
  */
 const MEMBER_NAV: NavItem[] = [
   { href: "/app/my-tasks", label: "Your day", icon: "day" },
@@ -97,7 +97,7 @@ const MEMBER_NAV: NavItem[] = [
 
 const ADMIN_NAV: NavItem[] = [
   { href: "/app", label: "Today", icon: "dashboard" },
-  { href: "/app/planner", label: "Planner", icon: "availability" },
+  { href: "/app/planner", label: "Dashboard", icon: "availability" },
   { href: "/app/tasks", label: "Tasks", icon: "tasks" },
   { href: "/app/team", label: "Team", icon: "team" },
   { href: "/app/my-tasks", label: "My day", icon: "day" },

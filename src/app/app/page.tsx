@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ActionStrip } from "@/components/dashboard/ActionStrip";
-import { OverallSlots } from "@/components/dashboard/OverallSlots";
-import { TeamSlotGrid } from "@/components/dashboard/TeamSlotGrid";
 import { TeamSwitcher } from "@/components/dashboard/TeamSwitcher";
 import { JoinRequestInbox } from "@/components/team/JoinRequestInbox";
 import { WorkloadList } from "@/components/dashboard/WorkloadList";
@@ -15,7 +13,7 @@ import { countdownLabel, dueDateOf, dueLabel, fromISODate, hourInTz, nextDatesIn
 import { displayName } from "@/lib/format";
 import { getUserTimeZone, requireSession } from "@/lib/session";
 import { assigneesOf, isAdminRole, type PlannedBlock } from "@/lib/types";
-import { hoursFromStates, WORK_HOURS } from "@/lib/availability";
+import { WORK_HOURS } from "@/lib/availability";
 import { loadFreeStates } from "@/lib/load-availability";
 import { buildTimeline } from "@/lib/timeline";
 import { computeWorkload } from "@/lib/workload";
@@ -34,7 +32,6 @@ export default async function DashboardPage({
 }: {
   searchParams: Promise<{
     team?: string;
-    day?: string;
     /** ?assign=1 opens the dialog prefilled from a free slot (item 21). */
     assign?: string;
     member?: string;
@@ -104,17 +101,6 @@ export default async function DashboardPage({
     })
     .filter((plan): plan is PlannedBlock => Boolean(plan));
 
-  /* The team-slot view shows one day; ?day= picks it, anything off-list is today. */
-  const selectedDay = params.day && dates.includes(params.day) ? params.day : dates[0];
-
-  // Hour map for the widgets that still think in "free hours".
-  const freeHours: Record<string, Record<string, number[]>> = Object.fromEntries(
-    Object.entries(availability).map(([userId, days]) => [
-      userId,
-      Object.fromEntries(Object.entries(days).map(([date, states]) => [date, hoursFromStates(states)])),
-    ]),
-  );
-
   /* ---------------------- today's timeline (item 21) -------------------- */
   const nowHour = hourInTz(tz);
   const timelineRows = buildTimeline({
@@ -152,6 +138,11 @@ export default async function DashboardPage({
       (a, b) =>
         dueDateOf(a.deadline!, a.dueTime).getTime() - dueDateOf(b.deadline!, b.dueTime).getTime(),
     );
+
+  /* Deadline risk: the one cross-check nothing else makes — soon-due tasks
+     with zero hours on the calendar this week (plans cover `dates`). */
+  const plannedTaskIds = new Set(plannedBlocks.map((block) => block.taskId));
+  const atRisk = dueSoon.filter((task) => !plannedTaskIds.has(task.id));
 
   const summary = `${freeNow} free now · ${overbooked.length} overbooked · ${dueSoon.length} due soon`;
   // "Thursday, 24 December" — en-GB formats without the comma the mockup has.
@@ -297,24 +288,46 @@ export default async function DashboardPage({
         )}
       </Section>
 
-      {/* Availability views — kept from the original dashboard, below the
-          day's action (the exact free-hours chips left this box: the team
-          slot grid below already shows the same ranges). */}
-      <OverallSlots members={freelancers} availability={freeHours} dates={dates} />
-
-      {/* One day, every teammate, hour by hour — the client's team-slot view. */}
-      <div id="team-slots" className="scroll-mt-24">
-        <TeamSlotGrid
-          members={freelancers}
-          availability={availability}
-          plans={plannedBlocks}
-          date={selectedDay}
-          dates={dates}
-          today={dates[0]}
-          current={selectedTeam?.slug ?? null}
-          title={selectedTeam ? `${selectedTeam.name} slots` : "Team slots"}
-        />
-      </div>
+      {/* Deadline risk — the insight the grids used to occupy: soon-due work
+          with zero hours planned this week, which no other section names. */}
+      <Section
+        title="Deadline risk"
+        subtitle="Due soon with zero hours planned this week"
+        action={
+          <Link href="/app/tasks" className="btn-outline btn-sm">
+            All tasks
+          </Link>
+        }
+      >
+        {atRisk.length === 0 ? (
+          <EmptyState
+            title="Nothing at risk"
+            hint="Every task due soon already has hours planned this week."
+          />
+        ) : (
+          <ul className="divide-y divide-[#efece6]">
+            {atRisk.map((task) => {
+              const overdue = dueDateOf(task.deadline!, task.dueTime).getTime() < Date.now();
+              return (
+                <li key={task.id} className="flex flex-wrap items-center gap-3 py-3 text-[13.5px]">
+                  <span className="font-bold">{task.title}</span>
+                  <span className="text-muted">· {task.client}</span>
+                  <span className={`pill ${overdue ? "pill-red" : "pill-grey"}`}>
+                    {dueLabel(task.deadline!, task.dueTime)} ·{" "}
+                    {countdownLabel(task.deadline!, task.dueTime)}
+                  </span>
+                  <Link
+                    href={`/app/tasks?q=${encodeURIComponent(task.title)}`}
+                    className="btn-outline btn-sm ml-auto"
+                  >
+                    Open task
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Section>
     </div>
   );
 }

@@ -16,14 +16,14 @@ import { displayName } from "@/lib/format";
 import type { PlannedBlock } from "@/lib/types";
 import { redirect } from "next/navigation";
 
-export const metadata = { title: "Planner" };
+export const metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
 
 /**
- * The planner (item 24): one page for the week as a whole — who is free,
- * what is planned hour by hour, and any one person's calendar. These views
- * used to sit under the dashboard, where they repeated the same availability
- * three ways; the dashboard now leads with Today instead.
+ * The week board (item 24), named "Dashboard" in the menu: one page for the
+ * week as a whole — who is free, what is planned hour by hour, and any one
+ * person's calendar. These views used to sit under Today, where they repeated
+ * the same availability three ways; Today now leads with the day itself.
  */
 export default async function PlannerPage({
   searchParams,
@@ -111,7 +111,7 @@ export default async function PlannerPage({
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="h1">Planner</h1>
+        <h1 className="h1">Dashboard</h1>
         <p className="lede">
           The whole week: who is free, what is planned hour by hour, and any one calendar.
         </p>

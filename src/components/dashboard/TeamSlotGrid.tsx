@@ -161,12 +161,13 @@ export function TeamSlotGrid({
   const fullyFree = allHourFree.filter((n) => n === total).length;
   const plannedToday = rows.reduce((sum, row) => sum + row.blocks.length, 0);
 
-  /* Switching days keeps the team filter and lands back on this card. */
+  /* Switching days keeps the team filter and lands back on this card — the
+     grid lives on the week board (/app/planner), never under Today. */
   const dayLink = (target: string) => {
     const params = new URLSearchParams();
     if (current) params.set("team", current);
     params.set("day", target);
-    return `/app?${params.toString()}#team-slots`;
+    return `/app/planner?${params.toString()}#team-slots`;
   };
 
   return (

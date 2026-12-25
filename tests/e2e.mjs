@@ -56,8 +56,9 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   ok('action strip points at what needs action', await page.locator('section[aria-label="Needs your action"]').isVisible());
   ok('workload section', await page.locator('text=Workload per freelancer').isVisible());
   ok('deadlines section', await page.locator('text=Next deadlines').isVisible());
-  ok("who's free kept on the dashboard", await page.locator("text=Who's free this week").first().isVisible());
-  ok('team slots kept on the dashboard', await page.locator('#team-slots').isVisible());
+  ok("who's free lives on the week board only", (await page.locator("text=Who's free this week").count()) === 0);
+  ok('team slots live on the week board only', (await page.locator('#team-slots').count()) === 0);
+  ok('deadline risk insight shows', await page.locator('text=Deadline risk').isVisible());
   ok(
     'exact free-hours chips removed from who\u2019s free',
     (await page.locator('text=No free hours marked this week').count()) === 0,
@@ -76,7 +77,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
 
   // 3c. the studio-day views live on /app/planner (item 24)
   await page.goto(BASE + '/app/planner', { waitUntil: 'networkidle' });
-  await page.locator('h1:has-text("Planner")').waitFor({ state: 'visible', timeout: 15000 });
+  await page.locator('h1:has-text("Dashboard")').waitFor({ state: 'visible', timeout: 15000 });
   ok('planner overall time slots', await page.locator("text=Who's free this week").first().isVisible());
   const heatRows = await page.locator('table tbody tr').count();
   ok('heatmap lists the team', heatRows >= 6, 'got ' + heatRows);
@@ -124,7 +125,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   // 8. admin availability forwards to the planner (item 24: read-only there)
   await page.goto(BASE + '/app/availability', { waitUntil: 'networkidle' });
   await page.waitForURL('**/app/planner*', { timeout: 15000 });
-  ok('admin availability forwards to the planner', await page.locator('h1:has-text("Planner")').isVisible());
+  ok('admin availability forwards to the planner', await page.locator('h1:has-text("Dashboard")').isVisible());
   ok('no Save button for admin', (await page.locator('button:has-text("Save changes")').count()) === 0);
   ok('planner shows the week grid', await page.locator('text=Team slots').first().isVisible());
   await page.screenshot({ path: '/tmp/shot-admin-planner.png', fullPage: true });
@@ -208,7 +209,7 @@ const ok = (n, c, extra='') => { results.push(`${c?'PASS':'FAIL'}  ${n}${extra?'
   await mp.screenshot({ path: '/tmp/shot-mobile-dashboard.png', fullPage: true });
   await mp.click('button[aria-label="Toggle menu"]');
   await mp.waitForTimeout(400);
-  ok('mobile menu opens', await mp.locator('nav:has(a:has-text("Team"))').last().locator('a:has-text("Planner")').first().isVisible());
+  ok('mobile menu opens', await mp.locator('nav:has(a:has-text("Team"))').last().locator('a:has-text("Dashboard")').first().isVisible());
 
   ok('no runtime errors', errors.length === 0, errors.slice(0,3).join(' | '));
   console.log(results.join('\n'));

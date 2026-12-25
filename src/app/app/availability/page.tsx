@@ -27,7 +27,7 @@ export default async function AvailabilityPage({
   const today = dates[0];
   const admin = isAdminRole(session.membership.role);
   /*
-   * The admin's read-only week moved to the Planner (item 24) — the member's
+   * The admin's read-only week moved to the week board (item 24) — the member's
    * own editable calendar is all that belongs here now.
    */
   if (admin) {

@@ -1,6 +1,6 @@
 /**
  * Navigation contract (item 24): the approved "studio day board" menu —
- * admin: Today, Planner, Tasks, Team, My day, Settings; freelancer: Your day,
+ * admin: Today, Dashboard (week board), Tasks, Team, My day, Settings; freelancer: Your day,
  * Availability, Settings — plus the redirects that keep the old URLs working.
  * Source-level on purpose: the arrays live inside a client component, and the
  * rule that matters is what the shell is built from.
@@ -33,11 +33,11 @@ const adminItems = [...adminBlock.matchAll(/href:\s*"([^"]+)",\s*label:\s*"([^"]
   (m) => [m[1], m[2]],
 );
 check(
-  "admin nav is Today, Planner, Tasks, Team, My day, Settings",
+  "admin nav is Today, Dashboard, Tasks, Team, My day, Settings",
   JSON.stringify(adminItems) ===
     JSON.stringify([
       ["/app", "Today"],
-      ["/app/planner", "Planner"],
+      ["/app/planner", "Dashboard"],
       ["/app/tasks", "Tasks"],
       ["/app/team", "Team"],
       ["/app/my-tasks", "My day"],
@@ -81,7 +81,7 @@ check(
 );
 check("my-tasks is titled My day", myTasks.includes('title: "My day"'));
 const planner = read("src/app/app/planner/page.tsx");
-check("planner exists and is admin-gated", planner.includes('metadata = { title: "Planner" }') && planner.includes("isAdminRole"));
+check("week board (Dashboard) exists and is admin-gated", planner.includes('metadata = { title: "Dashboard" }') && planner.includes("isAdminRole"));
 
 console.log("\n=== active-link rule ===");
 const { isNavActive } = (() => {
