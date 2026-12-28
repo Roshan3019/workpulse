@@ -5,6 +5,7 @@ import { Badge, Logo } from "@/components/ui";
 import { demoSignIn } from "@/lib/actions/auth";
 import { env } from "@/lib/env";
 import { getAuthContext } from "@/lib/session";
+import { safeNext } from "@/lib/redirect";
 import { PLANS } from "@/lib/types";
 
 export const metadata = { title: "Create your workspace" };
@@ -16,7 +17,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Signu
   const ctx = await getAuthContext();
 
   // Invited visitors arrive with ?next=/invite/<token>; always send them back there.
-  const next = sp.next?.startsWith("/") && !sp.next.startsWith("//") ? sp.next : "/app";
+  const next = safeNext(sp.next ?? "/app");
   if (ctx) redirect(next !== "/app" ? next : ctx.membership ? "/app" : "/onboarding?via=direct");
 
   return (

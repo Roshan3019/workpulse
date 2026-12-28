@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { TaskDialog } from "@/components/tasks/TaskDialog";
 import { TaskFilters } from "@/components/tasks/TaskFilters";
@@ -5,7 +6,7 @@ import { DeleteTaskButton } from "@/components/tasks/DeleteTaskButton";
 import { Avatar, Badge, EmptyState, ProgressBar } from "@/components/ui";
 import { clientColor } from "@/lib/client-color";
 import { getStore } from "@/lib/data";
-import { orgMembers, orgTasks } from "@/lib/data/request-cache";
+import { orgMembers } from "@/lib/data/request-cache";
 import { countdownLabel, dueDateOf, dueLabel } from "@/lib/dates";
 import { requireSession } from "@/lib/session";
 import { STATUS_LABEL, assigneesOf, isAdminRole, type Task, type TaskPriority } from "@/lib/types";
@@ -13,6 +14,9 @@ import { TaskCollaboration } from "@/components/tasks/TaskCollaboration";
 
 export const metadata = { title: "All tasks" };
 export const dynamic = "force-dynamic";
+
+const PAGE_SIZE = 25;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PRIORITY_TONE: Record<TaskPriority, "red" | "amber" | "green"> = {
   high: "red",
@@ -30,7 +34,7 @@ const STATUS_TONE = {
 export default async function TasksPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string; assignee?: string; team?: string }>;
+  searchParams: Promise<{ q?: string; status?: string; assignee?: string; team?: string; page?: string }>;
 }) {
   const session = await requireSession();
   if (!isAdminRole(session.membership.role)) redirect("/app/my-tasks");
@@ -39,34 +43,49 @@ export default async function TasksPage({
   const store = getStore();
   const orgId = session.organization.id;
 
-  /*
-   * Fetch the org's tasks once and filter in memory.
-   *
-   * This page used to run three queries — members, all tasks, and filtered
-   * tasks — and two of them returned the same rows. Org task counts are small
-   * (hundreds), so a single query plus a pure filter is dramatically cheaper
-   * than two more round trips across the network.
-   */
-  const [members, allTasks, teams, comments, links] = await Promise.all([
-    orgMembers(orgId),
-    orgTasks(orgId), // the bell in the shell reads the same list this request
-    store.listTeams(orgId),
-    store.listTaskComments(orgId),
-    store.listTaskDeliveryLinks(orgId),
-  ]);
+  const [members, teams] = await Promise.all([orgMembers(orgId), store.listTeams(orgId)]);
   const team = params.team && params.team !== "all" ? teams.find((t) => t.slug === params.team) ?? null : null;
-  const search = params.q?.trim().toLowerCase();
-  const status = params.status && params.status !== "all" ? params.status : undefined;
-  const assigneeId = params.assignee && params.assignee !== "all" ? params.assignee : undefined;
-  const filtered = allTasks.filter(
-    (t) =>
-      (!team || t.teamId === team.id) &&
-      (!assigneeId || assigneesOf(t).includes(assigneeId)) &&
-      (!status || t.status === status) &&
-      (!search ||
-        t.title.toLowerCase().includes(search) ||
-        (t.client ?? "").toLowerCase().includes(search)),
-  );
+  const status = params.status && params.status !== "all" && Object.hasOwn(STATUS_LABEL, params.status)
+    ? params.status as Task["status"]
+    : undefined;
+  const assigneeParam = params.assignee && params.assignee !== "all" ? params.assignee : undefined;
+  // A malformed UUID must not become a PostgREST cast error. The nil UUID is
+  // valid and simply matches no assignee.
+  const assigneeId = assigneeParam && UUID.test(assigneeParam)
+    ? assigneeParam
+    : assigneeParam ? "00000000-0000-0000-0000-000000000000" : undefined;
+  const parsedPage = Number.parseInt(params.page ?? "1", 10);
+  const page = Number.isFinite(parsedPage) ? Math.max(1, Math.min(100000, parsedPage)) : 1;
+  const offset = (page - 1) * PAGE_SIZE;
+
+  // Filter and paginate in PostgREST. Fetch one extra row solely to detect a
+  // next page; comments and links are restricted to the visible task ids.
+  const fetched = await store.listTasks(orgId, {
+    teamId: team?.id,
+    status,
+    assigneeId,
+    search: params.q?.trim(),
+    limit: PAGE_SIZE + 1,
+    offset,
+  });
+  const hasMore = fetched.length > PAGE_SIZE;
+  const filtered = fetched.slice(0, PAGE_SIZE);
+  const taskIds = filtered.map((task) => task.id);
+  const [comments, links] = await Promise.all([
+    store.listTaskComments(orgId, taskIds),
+    store.listTaskDeliveryLinks(orgId, taskIds),
+  ]);
+
+  const pageHref = (target: number) => {
+    const query = new URLSearchParams();
+    for (const key of ["q", "status", "assignee", "team"] as const) {
+      const value = params[key];
+      if (value && value !== "all") query.set(key, value);
+    }
+    if (target > 1) query.set("page", String(target));
+    const suffix = query.toString();
+    return `/app/tasks${suffix ? `?${suffix}` : ""}`;
+  };
 
   /*
    * The layout the client asked for: one section per team so an admin can read
@@ -186,7 +205,7 @@ export default async function TasksPage({
         <div>
           <h1 className="h1">All tasks</h1>
           <p className="lede">
-            {filtered.length} of {allTasks.length} shown
+            {filtered.length} shown · Page {page}{hasMore ? " · more tasks available" : ""}
           </p>
         </div>
         <TaskDialog members={members} teams={teams} />
@@ -249,6 +268,14 @@ export default async function TasksPage({
           ) : null}
         </div>
       )}
+
+      {page > 1 || hasMore ? (
+        <nav className="flex items-center justify-between gap-3" aria-label="Task pages">
+          {page > 1 ? <Link href={pageHref(page - 1)} className="btn-outline btn-sm">← Previous</Link> : <span />}
+          <span className="text-[12px] text-muted">Page {page}</span>
+          {hasMore ? <Link href={pageHref(page + 1)} className="btn-outline btn-sm">Next →</Link> : <span />}
+        </nav>
+      ) : null}
     </div>
   );
 }

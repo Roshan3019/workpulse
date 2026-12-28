@@ -48,6 +48,17 @@ import type {
 /* ----------------------------- row mappers ------------------------------ */
 type Row = Record<string, any>;
 
+// Keep PostgREST `in.()` filters and every response below a safe bound. The
+// UI pages are much smaller; these limits are defence in depth for callers.
+const MAX_TASK_IDS = 500;
+const MAX_PAGE_SIZE = 1000;
+
+function chunk<T>(values: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < values.length; index += size) out.push(values.slice(index, index + size));
+  return out;
+}
+
 const orgFromRow = (r: Row): Organization => ({
   id: r.id,
   name: r.name,
@@ -107,15 +118,18 @@ function isMissingTable(error: { code?: string; message?: string } | null): bool
 
 /**
  * Is `error` about the `task_assignees` embed specifically? (`PGRST200`,
- * `PGRST201`, `PGRST108` … all mean "that relationship is not there".)
+ * `PGRST201` and `PGRST205` can mean that the relationship or table is absent.)
  *
  * Before 0010 the table does not exist, so the task list has to keep working —
  * without multi-assign, but without a 500 on every page.
  */
 function isAssigneeEmbedError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
-  if (!/^PGRST/.test(error.code ?? "")) return false;
-  return /task_assignees/i.test(error.message ?? "");
+  // A parse error is not a missing migration: silently falling back would
+  // hide every shared task and make a PostgREST incompatibility look like
+  // lead-only data. Only relationship/schema absence gets the legacy path.
+  if (!["PGRST200", "PGRST201", "PGRST205"].includes(error.code ?? "")) return false;
+  return /task_assignees|relationship/i.test(error.message ?? "");
 }
 
 /**
@@ -251,14 +265,23 @@ export class SupabaseStore implements DataStore {
     fail(error, "update organization");
   }
 
-  async listMembers(orgId: string): Promise<Member[]> {
+  async listMembers(orgId: string, userIds?: string[]): Promise<Member[]> {
+    const requestedIds = userIds ? [...new Set(userIds)] : null;
+    if (userIds && !requestedIds?.length) return [];
     const sb = await this.sb();
-    const { data, error } = await sb
-      .from("memberships")
-      .select("id, org_id, user_id, role, capacity, profiles!memberships_user_id_fkey(id, email, full_name, avatar_url)")
-      .eq("org_id", orgId);
-    fail(error, "load team");
-    const rows = (data ?? []) as Row[];
+    const rows: Row[] = [];
+    for (const batch of requestedIds ? chunk(requestedIds, MAX_TASK_IDS) : [null]) {
+      let query = sb
+        .from("memberships")
+        .select("id, org_id, user_id, role, capacity, profiles!memberships_user_id_fkey(id, email, full_name, avatar_url)")
+        .eq("org_id", orgId)
+        .order("created_at", { ascending: true })
+        .limit(MAX_TASK_IDS);
+      if (batch) query = query.in("user_id", batch);
+      const { data, error } = await query;
+      fail(error, "load team");
+      rows.push(...((data ?? []) as Row[]));
+    }
     const rank: Record<OrgRole, number> = { owner: 0, admin: 1, member: 2 };
     return rows
       .map((r) => ({ ...membershipFromRow(r), profile: profileFromRow(r.profiles ?? {}) }))
@@ -327,71 +350,126 @@ export class SupabaseStore implements DataStore {
 
   async listTasks(orgId: string, filters: TaskFilters = {}): Promise<Task[]> {
     const sb = await this.sb();
+    const hasExplicitLimit = filters.limit !== undefined;
+    const requestedLimit = Number(filters.limit ?? MAX_PAGE_SIZE);
+    const requestedOffset = Number(filters.offset ?? 0);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(requestedLimit)))
+      : MAX_PAGE_SIZE;
+    const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.floor(requestedOffset)) : 0;
+    const requestedIds = filters.taskIds ? [...new Set(filters.taskIds)] : null;
+    if (filters.taskIds && !requestedIds?.length) return [];
+    const hasPersonFilter = filters.onlyForUser !== undefined || filters.assigneeId !== undefined;
+    const requestedPerson = filters.onlyForUser ?? filters.assigneeId ?? null;
+    if (hasPersonFilter && !requestedPerson) return [];
 
-    /*
-     * Who is "assigned to me"? Either the lead (`tasks.assignee_id`) or anyone
-     * in `task_assignees`.
-     *
-     * PostgREST cannot express that in one filter: putting an embedded table's
-     * column inside an `or()` on the parent —
-     * `or=(assignee_id.eq.X,task_assignees.user_id.eq.X)` — is a logic-tree
-     * parse error, which is exactly what broke /app/my-tasks. The two
-     * conditions are two indexed queries, merged by id.
-     */
-    const person = filters.onlyForUser ?? filters.assigneeId ?? null;
-    let ids: string[] | null = null;
-    if (person) {
-      const [led, joined] = await Promise.all([
-        sb.from("tasks").select("id").eq("org_id", orgId).eq("assignee_id", person),
-        sb.from("task_assignees").select("task_id").eq("org_id", orgId).eq("user_id", person),
-      ]);
-      fail(led.error, "load tasks");
-      /*
-       * A project that has not run 0010 yet has no `task_assignees` at all.
-       * That is not a failure: fall back to the lead-only list below.
-       */
-      const joinedRows = isMissingTable(joined.error) ? [] : ((joined.data ?? []) as Row[]);
-      if (!isMissingTable(joined.error)) fail(joined.error, "load assignments");
-      ids = [
-        ...new Set([
-          ...((led.data ?? []) as Row[]).map((r) => r.id as string),
-          ...joinedRows.map((r) => r.task_id as string),
-        ]),
-      ];
-      if (!ids.length) return [];
-    }
+    const compareTasks = (a: Task, b: Task) => {
+      if (!a.deadline && b.deadline) return 1;
+      if (a.deadline && !b.deadline) return -1;
+      return (a.deadline ?? "").localeCompare(b.deadline ?? "") ||
+        String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")) ||
+        a.id.localeCompare(b.id);
+    };
+    const sortedUnique = (rows: Task[]) => {
+      const unique = new Map<string, Task>();
+      for (const row of rows) if (!unique.has(row.id)) unique.set(row.id, row);
+      return [...unique.values()].sort(compareTasks);
+    };
 
-    /*
-     * PostgREST parses this string: a comma or parenthesis in the user's
-     * search would end the term and inject another filter, and `%` / `_`
-     * are ilike wildcards — a search of "%" would match everything.
-     */
-    const search = filters.search ? filters.search.replace(/[(),%_\n\r\t]/g, "").trim() : "";
-    const run = async (withAssignees: boolean) => {
+    /* Keep PostgREST metacharacters and ilike wildcards out of the filter. */
+    const hadSearch = Boolean(filters.search?.trim());
+    const search = filters.search ? filters.search.replace(/[(),%_\\\n\r\t]/g, "").trim().slice(0, 160) : "";
+    if (hadSearch && !search) return [];
+
+    const person = requestedPerson;
+    const run = async (
+      withAssignees: boolean,
+      idsForQuery: string[] | null,
+      page: { offset: number; limit: number },
+    ) => {
+      const selection = withAssignees
+        ? person
+          ? "*, task_assignees(user_id, position), act:task_assignees()"
+          : "*, task_assignees(user_id, position)"
+        : "*";
       let q = sb
         .from("tasks")
-        .select(withAssignees ? "*, task_assignees(user_id, position)" : "*")
-        .eq("org_id", orgId);
-      if (ids) q = q.in("id", ids);
+        .select(selection)
+        .eq("org_id", orgId)
+        .order("deadline", { ascending: true, nullsFirst: false })
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(page.offset, page.offset + page.limit - 1);
+      if (idsForQuery) q = q.in("id", idsForQuery);
       if (filters.teamId) q = q.eq("team_id", filters.teamId);
       if (filters.status && filters.status !== "all") q = q.eq("status", filters.status);
-      if (search) q = q.or(`title.ilike.%${search}%,client.ilike.%${search}%`);
+      const searchConditions = `title.ilike.%${search}%,client.ilike.%${search}%`;
+      const assignmentConditions = `assignee_id.eq.${person},act.not.is.null`;
+      if (person && withAssignees) {
+        /*
+         * PostgREST can OR a parent column with an embedded existence test,
+         * but not an embedded column directly. The aliased empty embed is
+         * filtered to this person; act.not.is.null means "joined assignee".
+         * The separately named task_assignees embed still returns the full
+         * roster for the card, rather than just this one person's row.
+         */
+        q = q.filter("act.user_id", "eq", person);
+      } else if (person) {
+        // Before 0010 there is no join table; retain the lead-only fallback.
+        q = q.eq("assignee_id", person);
+      }
+      if (search && person && withAssignees) {
+        // Keep search and assignment as one logic tree: two independent `or`
+        // parameters would not reliably express (search) AND (assignee).
+        q = q.or(`and(or(${searchConditions}),or(${assignmentConditions}))`);
+      } else if (search) {
+        q = q.or(searchConditions);
+      } else if (person && withAssignees) {
+        q = q.or(assignmentConditions);
+      }
       return q;
     };
 
-    const first = await run(true);
-    if (isAssigneeEmbedError(first.error)) {
-      /*
-       * 0010 not applied here: read the tasks without the embed. Every task
-       * still shows its lead, so the app works — it just cannot show a second
-       * person until the migration runs. Better than a 500 on every page.
-       */
-      const fallback = await run(false);
-      fail(fallback.error, "load tasks");
-      return ((fallback.data ?? []) as Row[]).map(taskFromRow);
+    const fetchRows = async (
+      idsForQuery: string[] | null,
+      page: { offset: number; limit: number },
+    ): Promise<Task[]> => {
+      const first = await run(true, idsForQuery, page);
+      if (isAssigneeEmbedError(first.error)) {
+        const fallback = await run(false, idsForQuery, page);
+        fail(fallback.error, "load tasks");
+        return ((fallback.data ?? []) as Row[]).map(taskFromRow);
+      }
+      fail(first.error, "load tasks");
+      return ((first.data ?? []) as Row[]).map(taskFromRow);
+    };
+
+    // The original store contract returned a complete list when no limit was
+    // supplied (My Tasks, reminder sync and team settlement rely on it). Walk
+    // bounded pages; an explicit page needs just one PostgREST round trip.
+    const fetchAll = async (idsForQuery: string[] | null, start = offset): Promise<Task[]> => {
+      const rows: Task[] = [];
+      for (let pageOffset = start; ; pageOffset += MAX_TASK_IDS) {
+        const page = await fetchRows(idsForQuery, { offset: pageOffset, limit: MAX_TASK_IDS });
+        rows.push(...page);
+        if (page.length < MAX_TASK_IDS) break;
+      }
+      return rows;
+    };
+
+    if (requestedIds && requestedIds.length > MAX_TASK_IDS) {
+      // Keep each IN list below PostgREST's URL/size safety bound. This path is
+      // uncommon (notifications and single-task actions use small id sets).
+      const rows: Task[] = [];
+      for (const batch of chunk(requestedIds, MAX_TASK_IDS)) rows.push(...await fetchAll(batch, 0));
+      const sorted = sortedUnique(rows);
+      return hasExplicitLimit ? sorted.slice(offset, offset + limit) : sorted.slice(offset);
     }
-    fail(first.error, "load tasks");
-    return ((first.data ?? []) as Row[]).map(taskFromRow);
+
+    if (!hasExplicitLimit) {
+      return sortedUnique(await fetchAll(requestedIds));
+    }
+    return fetchRows(requestedIds, { offset, limit });
   }
 
   async createTask(
@@ -542,15 +620,34 @@ export class SupabaseStore implements DataStore {
 
   /* --------------------- task comments and links ------------------------ */
 
-  async listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]> {
-    if (taskIds && !taskIds.length) return [];
+  async listTaskComments(orgId: string, taskIds?: string[], limit = 1000): Promise<TaskComment[]> {
+    const requestedIds = taskIds ? [...new Set(taskIds)] : null;
+    if (taskIds && !requestedIds?.length) return [];
+    const requestedLimit = Number(limit);
+    const bound = Number.isFinite(requestedLimit)
+      ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(requestedLimit)))
+      : MAX_PAGE_SIZE;
     const sb = await this.sb();
-    let query = sb.from("task_comments").select("*").eq("org_id", orgId).order("created_at", { ascending: true });
-    if (taskIds) query = query.in("task_id", taskIds);
-    const { data, error } = await query;
-    if (isMissingTable(error) || isMissingSchema(error)) return [];
-    fail(error, "load task comments");
-    return ((data ?? []) as Row[]).map((r) => ({
+    const rows: Row[] = [];
+    for (const batch of requestedIds ? chunk(requestedIds, MAX_TASK_IDS) : [null]) {
+      let query = sb
+        .from("task_comments")
+        .select("*")
+        .eq("org_id", orgId)
+        .order("created_at", { ascending: true })
+        .order("id")
+        .limit(bound);
+      if (batch) query = query.in("task_id", batch);
+      const { data, error } = await query;
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "load task comments");
+      rows.push(...((data ?? []) as Row[]));
+    }
+    rows.sort((a, b) =>
+      String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) ||
+      String(a.id ?? "").localeCompare(String(b.id ?? "")),
+    );
+    return rows.slice(0, bound).map((r) => ({
       id: r.id,
       orgId: r.org_id,
       taskId: r.task_id,
@@ -574,15 +671,34 @@ export class SupabaseStore implements DataStore {
     return { id: r.id, orgId: r.org_id, taskId: r.task_id, authorId: r.author_id, body: r.body, createdAt: r.created_at };
   }
 
-  async listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]> {
-    if (taskIds && !taskIds.length) return [];
+  async listTaskDeliveryLinks(orgId: string, taskIds?: string[], limit = 500): Promise<TaskDeliveryLink[]> {
+    const requestedIds = taskIds ? [...new Set(taskIds)] : null;
+    if (taskIds && !requestedIds?.length) return [];
+    const requestedLimit = Number(limit);
+    const bound = Number.isFinite(requestedLimit)
+      ? Math.min(MAX_PAGE_SIZE, Math.max(1, Math.floor(requestedLimit)))
+      : 500;
     const sb = await this.sb();
-    let query = sb.from("task_delivery_links").select("*").eq("org_id", orgId).order("created_at", { ascending: false });
-    if (taskIds) query = query.in("task_id", taskIds);
-    const { data, error } = await query;
-    if (isMissingTable(error) || isMissingSchema(error)) return [];
-    fail(error, "load delivery links");
-    return ((data ?? []) as Row[]).map((r) => ({
+    const rows: Row[] = [];
+    for (const batch of requestedIds ? chunk(requestedIds, MAX_TASK_IDS) : [null]) {
+      let query = sb
+        .from("task_delivery_links")
+        .select("*")
+        .eq("org_id", orgId)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .limit(bound);
+      if (batch) query = query.in("task_id", batch);
+      const { data, error } = await query;
+      if (isMissingTable(error) || isMissingSchema(error)) return [];
+      fail(error, "load delivery links");
+      rows.push(...((data ?? []) as Row[]));
+    }
+    rows.sort((a, b) =>
+      String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")) ||
+      String(a.id ?? "").localeCompare(String(b.id ?? "")),
+    );
+    return rows.slice(0, bound).map((r) => ({
       id: r.id,
       orgId: r.org_id,
       taskId: r.task_id,
@@ -1267,10 +1383,23 @@ export class SupabaseStore implements DataStore {
       .eq("org_id", orgId)
       .eq("id", taskId)
       .maybeSingle();
-    if (isMissingTable(error)) return; // no 0012 yet
-    if (error) fail(error, "read task for notification");
-    if (!data) return;
-    const row = data as Row;
+    let row: Row | null = null;
+    if (isMissingTable(error) || isAssigneeEmbedError(error)) {
+      // Older projects can have notifications but not the 0010 join table.
+      // The lead is still a valid recipient in that case.
+      const legacy = await sb
+        .from("tasks")
+        .select("assignee_id")
+        .eq("org_id", orgId)
+        .eq("id", taskId)
+        .maybeSingle();
+      fail(legacy.error, "read task for notification");
+      row = legacy.data as Row | null;
+    } else {
+      if (error) fail(error, "read task for notification");
+      row = data as Row | null;
+    }
+    if (!row) return;
     const recipients = [
       ...new Set([
         ...mergeAssignees((row.assignee_id as string | null) ?? null, row.task_assignees),
@@ -1297,13 +1426,33 @@ export class SupabaseStore implements DataStore {
    * load covers their own reminders; an admin's load covers the whole studio —
    * either way every row that exists is correct, and the key keeps it once.
    */
-  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date } = {}): Promise<void> {
-    const tasks = await this.listTasks(orgId);
+  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date; userId?: string } = {}): Promise<void> {
+    // The browser bell scopes this to its signed-in member. A member read
+    // collects bounded chunks internally and returns the complete list when no
+    // limit is requested; the cron sweeps the organisation in bounded pages.
+    const tasks: Task[] = opts.userId !== undefined
+      ? await this.listTasks(orgId, { onlyForUser: opts.userId })
+      : [];
+    if (opts.userId === undefined) {
+      for (let offset = 0; ; offset += 500) {
+        const page = await this.listTasks(orgId, { limit: 500, offset });
+        tasks.push(...page);
+        if (page.length < 500) break;
+      }
+    }
     const live = tasks.filter((t) => t.status !== "done");
-    const rows = reminderPlan(live, { now: opts.now ?? new Date(), tz: opts.tz });
+    const rows = reminderPlan(live, { now: opts.now ?? new Date(), tz: opts.tz })
+      .filter((row) => opts.userId === undefined || row.userId === opts.userId);
     if (!rows.length) return;
+    // The cron uses the service role, which bypasses RLS. Do not let stale
+    // task_assignees rows mint mail for somebody who has left the studio.
+    const recipientIds = [...new Set(rows.map((row) => row.userId))];
+    const members = await this.listMembers(orgId, recipientIds);
+    const memberIds = new Set(members.map((member) => member.userId));
+    const currentRows = rows.filter((row) => memberIds.has(row.userId));
+    if (!currentRows.length) return;
     await this.insertNotificationsOnce(
-      rows.map((r) => ({
+      currentRows.map((r) => ({
         org_id: orgId,
         user_id: r.userId,
         actor_id: null,

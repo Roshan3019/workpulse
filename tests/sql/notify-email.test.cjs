@@ -72,7 +72,8 @@ async function asMember(db) {
     assert(files.includes("0016_notification_email.sql"), "0016 missing");
     assert(files.includes("0017_phase4_workflow.sql"), "0017 missing");
     assert(files.includes("0018_profile_storage.sql"), "0018 missing");
-    assert(files[files.length - 1] === "0018_profile_storage.sql", `last file is ${files[files.length - 1]}`);
+    assert(files.includes("0019_tenant_hardening.sql"), "0019 missing");
+    assert(files[files.length - 1] === "0019_tenant_hardening.sql", `last file is ${files[files.length - 1]}`);
     return `${files.length} files`;
   });
 

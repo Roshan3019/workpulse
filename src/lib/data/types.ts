@@ -49,6 +49,12 @@ export interface TaskFilters {
   onlyForUser?: string;
   /** when set, only tasks on this team (team dashboard) */
   teamId?: string;
+  /** Restrict to known task ids (used by notifications and single-task actions). */
+  taskIds?: string[];
+  /** PostgREST page size. Values are clamped by each store. */
+  limit?: number;
+  /** Zero-based row offset for deterministic pagination. */
+  offset?: number;
 }
 
 /** A block as the editor sends it — no ids, the store owns those. */
@@ -100,7 +106,7 @@ export interface DataStore {
   /** The raw membership rows (role + createdAt), newest first for the session. */
   listMembershipsForUser(userId: string): Promise<Membership[]>;
   updateOrg(orgId: string, patch: { name?: string; plan?: PlanTier; seatLimit?: number }): Promise<void>;
-  listMembers(orgId: string): Promise<Member[]>;
+  listMembers(orgId: string, userIds?: string[]): Promise<Member[]>;
   getMembership(orgId: string, userId: string): Promise<Membership | null>;
   updateMemberRole(orgId: string, membershipId: string, role: OrgRole): Promise<void>;
   updateMemberCapacity(orgId: string, membershipId: string, capacity: number): Promise<void>;
@@ -120,9 +126,9 @@ export interface DataStore {
   deleteTask(orgId: string, taskId: string): Promise<void>;
 
   // task comments and delivery links (org-visible within the studio) --------
-  listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]>;
+  listTaskComments(orgId: string, taskIds?: string[], limit?: number): Promise<TaskComment[]>;
   addTaskComment(orgId: string, taskId: string, authorId: string, body: string): Promise<TaskComment>;
-  listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]>;
+  listTaskDeliveryLinks(orgId: string, taskIds?: string[], limit?: number): Promise<TaskDeliveryLink[]>;
   addTaskDeliveryLink(
     orgId: string,
     taskId: string,
@@ -248,7 +254,7 @@ export interface DataStore {
    * then 9am on the day — see lib/notifications). Idempotent; called on every
    * app page load, cheap because of the dedupe key.
    */
-  syncReminders(orgId: string, opts?: { tz?: string | null; now?: Date }): Promise<void>;
+  syncReminders(orgId: string, opts?: { tz?: string | null; now?: Date; userId?: string }): Promise<void>;
   /** One person's inbox, newest first. Empty when 0012 is not applied. */
   listNotifications(orgId: string, userId: string, limit?: number): Promise<AppNotification[]>;
   /** Mark some — or, with ids omitted, all — of one person's rows read. */

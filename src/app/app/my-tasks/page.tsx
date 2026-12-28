@@ -59,9 +59,6 @@ export default async function MyTasksPage() {
     d.setDate(d.getDate() + 6);
     return d.toISOString().slice(0, 10);
   })();
-  const confirms = await store.listWeekConfirms(orgId, weekStart);
-  const myConfirm = confirms.find((c) => c.userId === session.membership.userId) ?? null;
-
   const byDue = [...active].sort((a, b) => {
     if (!a.deadline && !b.deadline) return 0;
     if (!a.deadline) return 1;
@@ -77,18 +74,20 @@ export default async function MyTasksPage() {
     null;
 
   const dates = nextDatesIn(14, tz);
-  const [availability, plans, workingHours] = await Promise.all([
+  // Everything below depends only on the first wave. Run the independent
+  // reads together instead of paying three more sequential network waves.
+  const [confirms, availability, plans, workingHours, comments, links] = await Promise.all([
+    store.listWeekConfirms(orgId, weekStart),
     // The shared read path: stored days win, unpainted days inherit the
     // usual week, and approved time off is an availability overlay.
     loadFreeStates(store, orgId, [session.membership.userId], dates),
     store.listTaskPlans(orgId, { userIds: [session.membership.userId], dates }),
     store.getWorkingHours(orgId, session.membership.userId),
-  ]);
-  const myHours = hoursForWorkingHours(workingHours);
-  const [comments, links] = await Promise.all([
     store.listTaskComments(orgId, tasks.map((task) => task.id)),
     store.listTaskDeliveryLinks(orgId, tasks.map((task) => task.id)),
   ]);
+  const myConfirm = confirms.find((c) => c.userId === session.membership.userId) ?? null;
+  const myHours = hoursForWorkingHours(workingHours);
   const plansByTask = new Map<string, typeof plans>();
   for (const plan of plans) {
     const list = plansByTask.get(plan.taskId) ?? [];

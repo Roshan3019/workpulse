@@ -30,7 +30,7 @@ export function TimeZoneSync() {
         .find((row) => row.startsWith(`${TZ_COOKIE}=`))
         ?.split("=")[1];
       if (existing !== encodeURIComponent(tz)) {
-        document.cookie = `${TZ_COOKIE}=${encodeURIComponent(tz)}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
+        document.cookie = `${TZ_COOKIE}=${encodeURIComponent(tz)}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax${window.location.protocol === "https:" ? "; secure" : ""}`;
         /*
          * Only refresh when the *server* might actually be wrong, i.e. when it
          * had no opinion yet. The cookie is written before this render, so a

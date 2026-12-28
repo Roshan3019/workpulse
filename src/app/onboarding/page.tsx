@@ -5,6 +5,7 @@ import { Alert } from "@/components/ui/Modal";
 import { createOrganizationAction } from "@/lib/actions/org";
 import { getStore } from "@/lib/data";
 import { getAuthContext } from "@/lib/session";
+import { safeNext } from "@/lib/redirect";
 import { env } from "@/lib/env";
 import { PLANS, isAdminRole } from "@/lib/types";
 
@@ -79,7 +80,7 @@ export default async function OnboardingPage({
   const viaLink = params.via === "invite" || params.via === "join" || params.waiting === "1";
   const ctx = await getAuthContext();
   if (!ctx) {
-    const next = params.next ?? (viaLink ? "/onboarding?via=join" : "/onboarding");
+    const next = safeNext(params.next ?? (viaLink ? "/onboarding?via=join" : "/onboarding"));
     redirect(`/login?next=${encodeURIComponent(next)}`);
   }
 

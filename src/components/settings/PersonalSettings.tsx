@@ -14,6 +14,7 @@ import {
 import type { WorkingHours } from "@/lib/types";
 import { markChecklistStep } from "@/components/layout/FirstRunChecklist";
 import { DEFAULT_WORKING_HOURS, workingHoursLabel } from "@/lib/working-hours";
+import { safeAvatarSrc } from "@/lib/avatar";
 
 const empty: TimeOffActionResult = {};
 
@@ -25,14 +26,15 @@ export function ProfileEditor({ name, email, avatarUrl }: { name?: string | null
     return result;
   }, empty);
   const [preview, setPreview] = useState<string | null>(null);
+  const savedAvatar = safeAvatarSrc(avatarUrl);
 
   return (
     <form action={action} className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        {preview || avatarUrl ? (
+        {preview || savedAvatar ? (
           // The photo is user-selected; a plain image avoids a remote-host config for storage URLs.
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview ?? avatarUrl ?? ""} alt="Profile preview" className="h-14 w-14 rounded-full object-cover" />
+          <img src={preview ?? savedAvatar ?? ""} alt="Profile preview" className="h-14 w-14 rounded-full object-cover" />
         ) : (
           <span className="grid h-14 w-14 place-items-center rounded-full bg-brand-soft text-lg font-bold text-brand">{(name ?? email).slice(0, 1).toUpperCase()}</span>
         )}

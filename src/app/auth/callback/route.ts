@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
 import { getOrigin } from "@/lib/origin";
+import { safeNext } from "@/lib/redirect";
 
 /**
  * OAuth / email-confirmation callback.
@@ -24,9 +25,7 @@ export async function GET(request: NextRequest) {
   const errorCode = searchParams.get("error");
   const errorDescription = searchParams.get("error_description");
 
-  const rawNext = searchParams.get("next") ?? "/app";
-  // Safe redirect: only allow same-site relative paths.
-  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/app";
+  const next = safeNext(searchParams.get("next") ?? "/app");
 
   /*
    * Where to send someone after a failed exchange. If they were on their way

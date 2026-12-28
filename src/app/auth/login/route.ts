@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
 import { getOrigin } from "@/lib/origin";
+import { safeNext } from "@/lib/redirect";
 
 /**
  * Starts the OAuth flow.
@@ -19,10 +20,7 @@ import { getOrigin } from "@/lib/origin";
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const origin = getOrigin(request.headers, env.siteUrl);
-  const rawNext = searchParams.get("next") ?? "/app";
-
-  // Only same-site relative paths — never reflect an absolute URL back out.
-  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/app";
+  const next = safeNext(searchParams.get("next") ?? "/app");
 
   if (env.demoMode || !env.hasSupabase) {
     return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(

@@ -40,7 +40,7 @@ export async function saveTaskAction(formData: FormData): Promise<ActionResult> 
   const store = getStore();
   const orgId = session.organization.id;
   const id = String(formData.get("id") ?? "");
-  const existingTask = id ? (await store.listTasks(orgId)).find((task) => task.id === id) : null;
+  const existingTask = id ? (await store.listTasks(orgId, { taskIds: [id], limit: 1 }))[0] ?? null : null;
   if (id && !existingTask) return { error: "Task not found" };
 
   /*
@@ -279,7 +279,9 @@ export async function updateProgressAction(input: {
 
   const store = getStore();
   const tasks = await store.listTasks(session.organization.id, {
+    taskIds: [parsed.data.taskId],
     onlyForUser: session.membership.userId,
+    limit: 1,
   });
   const task = tasks.find((t) => t.id === parsed.data.taskId);
   if (!task) return { error: "Task not found" };
@@ -316,7 +318,9 @@ export async function submitTaskForReviewAction(taskId: string, progress?: numbe
   }
   const store = getStore();
   const tasks = await store.listTasks(session.organization.id, {
+    taskIds: [taskId],
     onlyForUser: session.membership.userId,
+    limit: 1,
   });
   const task = tasks.find((t) => t.id === taskId);
   if (!task) return { error: "That task isn't assigned to you." };
@@ -348,8 +352,8 @@ export async function reviewTaskAction(input: {
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid review decision" };
   const store = getStore();
   const orgId = session.organization.id;
-  const tasks = await store.listTasks(orgId);
-  const task = tasks.find((t) => t.id === parsed.data.taskId);
+  const tasks = await store.listTasks(orgId, { taskIds: [parsed.data.taskId], limit: 1 });
+  const task = tasks[0] ?? null;
   if (!task) return { error: "Task not found" };
   if (task.status !== "in_review") return { error: "Only a task in review can be reviewed." };
   const now = new Date().toISOString();
@@ -390,8 +394,8 @@ export async function adminSetStatusAction(taskId: string, status: Task["status"
   if (!isAdminRole(session.membership.role)) return { error: "Not allowed" };
   try {
     const store = getStore();
-    const tasks = await store.listTasks(session.organization.id);
-    const task = tasks.find((t) => t.id === taskId);
+    const tasks = await store.listTasks(session.organization.id, { taskIds: [taskId], limit: 1 });
+    const task = tasks[0] ?? null;
     if (!task) return { error: "Task not found" };
     if (task.status === "done") return { error: "Completed tasks are locked at 100%." };
     if (status === "done") {
@@ -462,7 +466,11 @@ export async function saveTaskPlanAction(input: {
    * Re-read the task through the member's own filter rather than trusting the
    * id in the payload: the same call decides whether they may touch it at all.
    */
-  const tasks = await store.listTasks(orgId, { onlyForUser: session.membership.userId });
+  const tasks = await store.listTasks(orgId, {
+    taskIds: [input.taskId],
+    onlyForUser: session.membership.userId,
+    limit: 1,
+  });
   const task = tasks.find((t) => t.id === input.taskId);
   if (!task) return { error: "That task isn't assigned to you." };
   if ((task.status === "done" || task.status === "in_review") && input.blocks.length) {
@@ -557,6 +565,9 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
    * team or a raw database error.
    */
   const existing = await store.listTeams(orgId);
+  const previousMemberIds = id
+    ? (existing.find((team) => team.id === id)?.memberIds ?? []).filter((userId) => allowed.has(userId))
+    : [];
   const wanted = parsed.data.name.trim().toLowerCase();
   const clash = existing.find(
     (t) => t.name.trim().toLowerCase() === wanted && t.id !== id,
@@ -575,7 +586,12 @@ export async function saveTeamAction(formData: FormData): Promise<ActionResult> 
      * Re-settling the affected tasks here keeps the two views in agreement —
      * otherwise a task could keep pointing at a team its assignee just left.
      */
-    await settleTasksAfterTeamChange(orgId, memberIds, parsed.data.memberIds, session.user.id);
+    await settleTasksAfterTeamChange(
+      orgId,
+      [...new Set([...memberIds, ...previousMemberIds])],
+      parsed.data.memberIds.filter((userId) => allowed.has(userId)),
+      session.user.id,
+    );
   } catch (error) {
     return { error: (error as Error).message };
   }
@@ -597,8 +613,22 @@ async function settleTasksAfterTeamChange(orgId: string, memberIds: string[], to
   const people = new Set([...memberIds, ...touched]);
   if (!people.size) return;
 
-  const tasks = await store.listTasks(orgId);
-  for (const task of tasks) {
+  // Never load the whole organisation just to settle one team's roster. Each
+  // person's tasks are collected in bounded chunks, with a small concurrency
+  // limit; the store returns the complete member list when no limit is given.
+  const peopleList = [...people];
+  const tasksById = new Map<string, Task>();
+  let nextPerson = 0;
+  async function worker() {
+    while (nextPerson < peopleList.length) {
+      const person = peopleList[nextPerson++];
+      const tasks = await store.listTasks(orgId, { onlyForUser: person });
+      for (const task of tasks) tasksById.set(task.id, task);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, peopleList.length) }, () => worker()));
+
+  for (const task of tasksById.values()) {
     const assignees = assigneesOf(task);
     if (!assignees.some((id) => people.has(id))) continue;
     if (task.teamId && teams.some((t) => t.id === task.teamId && assignees.some((id) => t.memberIds.includes(id)))) {

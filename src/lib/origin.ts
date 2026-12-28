@@ -1,33 +1,57 @@
 /**
- * Canonical public origin of the app, used for OAuth and email redirects.
+ * Resolve the public origin used for OAuth and email redirects.
  *
- * Precedence, in this order:
- *   1. the host the browser actually used — `x-forwarded-host` on Vercel,
- *      falling back to `Host`
- *   2. `NEXT_PUBLIC_SITE_URL`, only when there is no request host at all
- *
- * (2) used to win, and that is exactly what broke Google sign-in on any URL
- * that was not the configured one: the OAuth `redirectTo` pointed at
- * `NEXT_PUBLIC_SITE_URL` while the browser was on a preview/project domain, so
- * Supabase's allow-list and the PKCE verifier cookie disagreed and the user
- * was dropped back on a sign-in page. The origin the user is *on* is the only
- * one whose cookies will still exist when the provider sends them back, so it
- * wins. Supabase's redirect allow-list is wildcarded for this project's
- * `workpulse-*-roshan-s-team2.vercel.app` / `workpulse-*.vercel.app` hosts.
- *
- * This is not an open redirect: the result is only used to send the browser
- * back to the host it is already on (and Vercel only routes its own hosts
- * here). Paths are always relative and validated by the callers.
+ * A request Host header is not an allowlist: anyone can send one. Only the
+ * configured site, Vercel's current deployment/branch hosts, and loopback in
+ * development are accepted. An unrecognised host falls back to the configured
+ * site instead of being reflected into a Location header.
  */
+function parsedOrigin(value: string | null | undefined, defaultProtocol = "https"): URL | null {
+  if (!value) return null;
+  try {
+    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `${defaultProtocol}://${value}`;
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function loopbackHost(host: string): boolean {
+  try {
+    const url = new URL(`http://${host}`);
+    return url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function getOrigin(headers: Headers, fallback: string): string {
-  const forwardedHost = headers.get("x-forwarded-host");
-  const host = forwardedHost ?? headers.get("host");
-  const proto =
-    headers.get("x-forwarded-proto") ??
-    (host && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) ? "http" : "https");
+  const configured = parsedOrigin(fallback, "https");
+  const allowed = [
+    configured,
+    parsedOrigin(process.env.VERCEL_PROJECT_PRODUCTION_URL),
+    parsedOrigin(process.env.VERCEL_URL),
+    parsedOrigin(process.env.VERCEL_BRANCH_URL),
+  ].filter((url): url is URL => Boolean(url));
 
-  if (host) return `${proto}://${host}`;
+  const requestHost = headers.get("x-forwarded-host") ?? headers.get("host");
+  if (requestHost) {
+    // Compare hosts, not just strings: this also normalises default ports and
+    // case. The allowed URL supplies the protocol, so a hostile proto header
+    // cannot turn an HTTPS allowlisted host into an arbitrary destination.
+    const match = allowed.find((url) => url.host.toLowerCase() === requestHost.toLowerCase());
+    if (match) return match.origin;
 
-  const configured = fallback?.replace(/\/$/, "");
-  return configured || "http://localhost:3000";
+    if (process.env.NODE_ENV !== "production" && loopbackHost(requestHost)) {
+      const requestedProto = headers.get("x-forwarded-proto");
+      const proto = requestedProto === "https" ? "https" : "http";
+      const local = parsedOrigin(`${proto}://${requestHost}`, proto);
+      if (local) return local.origin;
+    }
+  }
+
+  return configured?.origin ?? "http://localhost:3000";
 }

@@ -175,6 +175,56 @@ function assert(value, message) { if (!value) throw new Error(message); }
     assert(plans.length === 1 && plans[0].startHour === 17 && plans[0].endHour === 18, JSON.stringify(plans));
   });
 
+  await check("memory task reads honor task ids, limits and offsets", async () => {
+    resetMemoryDatabase();
+    const store = new MemoryStore();
+    const all = await store.listTasks(ORG);
+    assert(all.length >= 3, `expected demo tasks, got ${all.length}`);
+    const ids = all.slice(0, 2).map((task) => task.id);
+    const targeted = await store.listTasks(ORG, { taskIds: ids });
+    assert(targeted.length === 2 && targeted.every((task) => ids.includes(task.id)), "taskIds was ignored");
+    const page = await store.listTasks(ORG, { taskIds: ids, limit: 1, offset: 1 });
+    assert(page.length === 1 && page[0].id === targeted[1].id, `wrong page: ${JSON.stringify(page)}`);
+    assert((await store.listTasks(ORG, { taskIds: [] })).length === 0, "an empty id filter returned tasks");
+    return "2 targeted · 1-row page · empty filter";
+  });
+
+  await check("member reminder sync only writes for the signed-in member", async () => {
+    resetMemoryDatabase();
+    const store = new MemoryStore();
+    const created = await store.createTask(ORG, {
+      title: "Shared reminder", client: "Studio", description: null,
+      assigneeId: U.owner, assigneeIds: [U.owner, U.aarav], estHours: 2,
+      progress: 0, status: "pending", priority: "medium",
+      deadline: "2026-12-05", startDate: null, dueTime: "18:00", teamId: null,
+    }, U.owner);
+    await store.syncReminders(ORG, {
+      userId: U.aarav,
+      now: new Date("2026-12-05T10:00:00.000Z"),
+      tz: "Asia/Kolkata",
+    });
+    const mine = (await store.listNotifications(ORG, U.aarav)).filter((n) => n.taskId === created.id);
+    const theirs = (await store.listNotifications(ORG, U.owner)).filter((n) => n.taskId === created.id);
+    assert(mine.length === 2 && theirs.length === 0, `member=${mine.length} other=${theirs.length}`);
+    return "2 member reminders · 0 teammate reminders";
+  });
+
+  await check("reminder sync does not notify a stale nonmember assignee", async () => {
+    resetMemoryDatabase();
+    const store = new MemoryStore();
+    const outsider = "aaaaaaaa-1111-4111-8111-111111111111";
+    const created = await store.createTask(ORG, {
+      title: "Stale assignee", client: "Studio", description: null,
+      assigneeId: U.owner, assigneeIds: [U.owner, outsider], estHours: 2,
+      progress: 0, status: "pending", priority: "medium",
+      deadline: "2026-12-05", startDate: null, dueTime: "18:00", teamId: null,
+    }, U.owner);
+    await store.syncReminders(ORG, { now: new Date("2026-12-05T10:00:00.000Z"), tz: "Asia/Kolkata" });
+    const stale = (await store.listNotifications(ORG, outsider)).filter((n) => n.taskId === created.id);
+    assert(stale.length === 0, `nonmember received ${stale.length} reminder(s)`);
+    return "nonmember reminder suppressed";
+  });
+
   console.log(`\n=== ${passed} passed, ${failed} failed ===`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => { console.error(error); process.exit(1); });

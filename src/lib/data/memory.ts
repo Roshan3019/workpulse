@@ -116,9 +116,10 @@ export class MemoryStore implements DataStore {
     return db().memberships.filter((m) => m.userId === userId).map((m) => ({ ...m }));
   }
 
-  async listMembers(orgId: string): Promise<Member[]> {
+  async listMembers(orgId: string, userIds?: string[]): Promise<Member[]> {
+    const wanted = userIds ? new Set(userIds) : null;
     return db()
-      .memberships.filter((m) => m.orgId === orgId)
+      .memberships.filter((m) => m.orgId === orgId && (!wanted || wanted.has(m.userId)))
       .map(toMember)
       .sort((a, b) => {
         const rank: Record<OrgRole, number> = { owner: 0, admin: 1, member: 2 };
@@ -195,6 +196,11 @@ export class MemoryStore implements DataStore {
 
   async listTasks(orgId: string, filters: TaskFilters = {}): Promise<Task[]> {
     let rows = db().tasks.filter((t) => t.orgId === orgId);
+    if (filters.taskIds) {
+      if (!filters.taskIds.length) return [];
+      const wanted = new Set(filters.taskIds);
+      rows = rows.filter((t) => wanted.has(t.id));
+    }
     /*
      * "Assigned to me" means on the task, not only the lead. A shared task has
      * more than one person on it, and both of them must see it in their own
@@ -210,11 +216,25 @@ export class MemoryStore implements DataStore {
         `${t.title} ${t.client} ${t.description ?? ""}`.toLowerCase().includes(q),
       );
     }
-    return [...rows].sort((a, b) => {
-      if (a.status === "done" && b.status !== "done") return 1;
-      if (b.status === "done" && a.status !== "done") return -1;
-      return (a.deadline ?? "9999").localeCompare(b.deadline ?? "9999");
+    const hasExplicitLimit = filters.limit !== undefined;
+    const requestedLimit = Number(filters.limit ?? 1000);
+    const requestedOffset = Number(filters.offset ?? 0);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(1000, Math.max(1, Math.floor(requestedLimit)))
+      : 1000;
+    const offset = Number.isFinite(requestedOffset) ? Math.max(0, Math.floor(requestedOffset)) : 0;
+    const sorted = [...rows].sort((a, b) => {
+      if (!a.deadline && b.deadline) return 1;
+      if (a.deadline && !b.deadline) return -1;
+      return (a.deadline ?? "").localeCompare(b.deadline ?? "") ||
+        b.createdAt.localeCompare(a.createdAt) ||
+        a.id.localeCompare(b.id);
     });
+    // The original in-memory contract returned a complete list when no limit
+    // was supplied; explicit pages are capped just like the Supabase store.
+    return hasExplicitLimit
+      ? sorted.slice(offset, offset + limit)
+      : sorted.slice(offset);
   }
 
   async createTask(orgId: string, input: Omit<Task, "id" | "orgId" | "createdAt">, actorId: string): Promise<Task> {
@@ -387,11 +407,15 @@ export class MemoryStore implements DataStore {
 
   /* --------------------- task comments and links ------------------------ */
 
-  async listTaskComments(orgId: string, taskIds?: string[]): Promise<TaskComment[]> {
+  async listTaskComments(orgId: string, taskIds?: string[], limit = 1000): Promise<TaskComment[]> {
+    if (taskIds && !taskIds.length) return [];
     const wanted = taskIds ? new Set(taskIds) : null;
+    const requestedLimit = Number(limit);
+    const bound = Number.isFinite(requestedLimit) ? Math.min(1000, Math.max(1, Math.floor(requestedLimit))) : 1000;
     return db()
       .taskComments.filter((comment) => comment.orgId === orgId && (!wanted || wanted.has(comment.taskId)))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .slice(0, bound)
       .map((comment) => ({ ...comment }));
   }
 
@@ -414,11 +438,15 @@ export class MemoryStore implements DataStore {
     return { ...row };
   }
 
-  async listTaskDeliveryLinks(orgId: string, taskIds?: string[]): Promise<TaskDeliveryLink[]> {
+  async listTaskDeliveryLinks(orgId: string, taskIds?: string[], limit = 500): Promise<TaskDeliveryLink[]> {
+    if (taskIds && !taskIds.length) return [];
     const wanted = taskIds ? new Set(taskIds) : null;
+    const requestedLimit = Number(limit);
+    const bound = Number.isFinite(requestedLimit) ? Math.min(1000, Math.max(1, Math.floor(requestedLimit))) : 500;
     return db()
       .taskDeliveryLinks.filter((link) => link.orgId === orgId && (!wanted || wanted.has(link.taskId)))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))
+      .slice(0, bound)
       .map((link) => ({ ...link }));
   }
 
@@ -1042,6 +1070,9 @@ export class MemoryStore implements DataStore {
    */
   private pushNotice(row: Omit<AppNotification, "id" | "readAt" | "createdAt">): void {
     const d = db();
+    // Match the database policies: a stale assignee row must not create a new
+    // notification after that person has left the organisation.
+    if (!d.memberships.some((m) => m.orgId === row.orgId && m.userId === row.userId)) return;
     if (d.notifications.some((n) => n.orgId === row.orgId && n.dedupeKey === row.dedupeKey)) return;
     d.notifications.push({
       id: randomUUID(),
@@ -1071,10 +1102,14 @@ export class MemoryStore implements DataStore {
     }
   }
 
-  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date } = {}): Promise<void> {
+  async syncReminders(orgId: string, opts: { tz?: string | null; now?: Date; userId?: string } = {}): Promise<void> {
     const d = db();
-    const live = d.tasks.filter((t) => t.orgId === orgId && t.status !== "done");
+    const live = d.tasks.filter(
+      (t) => t.orgId === orgId && t.status !== "done" &&
+        (opts.userId === undefined || assigneesOf(t).includes(opts.userId)),
+    );
     for (const candidate of reminderPlan(live, { now: opts.now ?? new Date(), tz: opts.tz })) {
+      if (opts.userId !== undefined && candidate.userId !== opts.userId) continue;
       this.pushNotice({
         orgId,
         userId: candidate.userId,
