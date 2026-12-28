@@ -44,7 +44,9 @@ export async function updateProfileAction(formData: FormData): Promise<ProfileAc
         upsert: false,
       });
       if (error) return { error: error.message };
-      avatarUrl = supabase.storage.from("profile-photos").getPublicUrl(path).data.publicUrl;
+      // Private Storage objects are delivered through the authorised route;
+      // never persist a public object URL in the profile or Auth metadata.
+      avatarUrl = `/api/avatars/${path}`;
     }
   }
 

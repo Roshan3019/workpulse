@@ -13,6 +13,7 @@ import "server-only";
 import { env } from "./env";
 import { deliveryMode, describeDelivery, escapeHtml, sendMail } from "./mailer";
 import type { DeliveryOutcome } from "./mailer";
+import { safeNext } from "./redirect";
 
 // Keep the old import surface for the settings page and existing callers.
 export { deliveryMode, describeDelivery, escapeHtml, sendMail } from "./mailer";
@@ -29,9 +30,24 @@ export interface InviteEmail {
   expiresAt?: string | null;
 }
 
-function absoluteUrl(link: string): string {
-  if (/^https?:\/\//i.test(link)) return link;
-  return `${env.siteUrl.replace(/\/$/, "")}${link.startsWith("/") ? "" : "/"}${link}`;
+function absoluteUrl(link: string): string | null {
+  try {
+    const configured = new URL(env.siteUrl);
+    if (configured.protocol !== "https:" && configured.protocol !== "http:") return null;
+    const relative = link.startsWith("/") ? safeNext(link, "") : null;
+    const url = relative ? new URL(relative, `${configured.origin}/`) : new URL(link);
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      url.origin !== configured.origin ||
+      url.username ||
+      url.password
+    ) {
+      return null;
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function bodyText(invite: InviteEmail, link: string): string {
@@ -63,12 +79,12 @@ function bodyHtml(invite: InviteEmail, link: string): string {
       </p>
     </td></tr>
     <tr><td style="padding:18px 26px 6px">
-      <a href="${link}" style="display:inline-block;background:#3a47d5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:8px">Accept invitation</a>
+      <a href="${escapeHtml(link)}" style="display:inline-block;background:#3a47d5;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px;border-radius:8px">Accept invitation</a>
     </td></tr>
     <tr><td style="padding:14px 26px 26px">
       <p style="margin:0;font-size:12px;line-height:1.6;color:#8a847c">
         Or paste this into your browser:<br>
-        <span style="word-break:break-all;color:#2d38b8">${link}</span>
+        <span style="word-break:break-all;color:#2d38b8">${escapeHtml(link)}</span>
       </p>
       ${invite.expiresAt ? `<p style="margin:12px 0 0;font-size:12px;color:#8a847c">This link expires on ${new Date(invite.expiresAt).toDateString()}.</p>` : ""}
     </td></tr>
@@ -125,6 +141,7 @@ async function viaSupabase(invite: InviteEmail, link: string): Promise<DeliveryO
 export async function sendInviteEmail(invite: InviteEmail): Promise<DeliveryOutcome> {
   if (!invite.to) return { status: "skipped", reason: "This is a shareable link, not an email invite." };
   const link = absoluteUrl(invite.link);
+  if (!link) return { status: "failed", via: "validation", reason: "The invitation link is not valid." };
   if (deliveryMode() === "supabase") return viaSupabase(invite, link);
   if (deliveryMode() === "none") {
     return {

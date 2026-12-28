@@ -130,7 +130,12 @@ export async function runEmailPass(options: EmailPassOptions = {}): Promise<Emai
   }
 
   for (const [orgId, rows] of byOrg) {
-    const [tasks, members] = await Promise.all([store.listTasks(orgId), store.listMembers(orgId)]);
+    const taskIds = [...new Set(rows.map((row) => row.taskId))];
+    const memberIds = [...new Set(rows.flatMap((row) => [row.userId, row.actorId].filter((id): id is string => Boolean(id))))];
+    const [tasks, members] = await Promise.all([
+      store.listTasks(orgId, { taskIds, limit: taskIds.length }),
+      store.listMembers(orgId, memberIds),
+    ]);
     const taskById = new Map(tasks.map((task) => [task.id, task]));
     const memberById = new Map(members.map((member) => [member.userId, member]));
 

@@ -1,5 +1,19 @@
 import type { NextConfig } from "next";
 
+const isDevelopment = process.env.NODE_ENV !== "production";
+const csp = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'" + (isDevelopment ? " 'unsafe-eval'" : ""),
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https: wss:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -13,6 +27,8 @@ const nextConfig: NextConfig = {
   compress: true,
   productionBrowserSourceMaps: false,
   experimental: {
+    // Profile photos are validated at 2 MB; leave room for multipart overhead.
+    serverActions: { bodySizeLimit: "3mb" },
     /*
      * The dashboard's heaviest client bundle is the availability grid + task
      * dialog. Optimising the package imports stops those pulling in more of
@@ -39,6 +55,7 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Content-Security-Policy", value: csp },
           /* Browsing-context isolation: no other tab can reach this one. */
           { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           /* Our documents and assets are not for other sites to embed. */

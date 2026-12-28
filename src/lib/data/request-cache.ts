@@ -43,14 +43,25 @@ export const orgMembers = cache(async (orgId: string): Promise<Member[]> => {
 /**
  * Every task in the organisation, read once per request.
  *
- * The dashboard, the notification bell's copy and any page in the same
- * request all need the list; without this each one paid its own two round
- * trips (an all-tasks pass plus the per-user pass). Read-only and keyed by
- * the org the caller already proved membership of — same rules as above.
+ * Dashboard and planner aggregations intentionally need the complete list.
+ * Walk bounded PostgREST pages rather than issuing one unbounded query; the
+ * notification bell does not use this helper and reads only its own task ids.
  */
 export const orgTasks = cache(async (orgId: string): Promise<Task[]> => {
-  return getStore().listTasks(orgId);
+  const store = getStore();
+  const tasks: Task[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const page = await store.listTasks(orgId, { limit: 500, offset });
+    tasks.push(...page);
+    if (page.length < 500) break;
+  }
+  return tasks;
 });
+
+/** A bounded, targeted read for inbox copy; never fall back to the org list. */
+async function tasksForIds(orgId: string, taskIds: string[]): Promise<Task[]> {
+  return getStore().listTasks(orgId, { taskIds, limit: taskIds.length });
+}
 
 /**
  * The signed-in person's bell: create whatever reminders are due right now,
@@ -71,7 +82,7 @@ export async function notificationFeed(
 ): Promise<NotificationFeed> {
   const store = getStore();
   try {
-    await store.syncReminders(orgId, { tz });
+    await store.syncReminders(orgId, { tz, userId });
   } catch {
     /* no 0012 / transient failure — the inbox below still renders */
   }
@@ -84,9 +95,13 @@ export async function notificationFeed(
   }
   if (!notices.length) return { items: [], unread: 0 };
 
-  /* Copy comes from the task and the actor — one query each, batched, and
-   * the task list is the same request-scoped read the page is using. */
-  const [tasks, members] = await Promise.all([orgTasks(orgId), orgMembers(orgId)]);
+  /* Only fetch the tasks referenced by this inbox. Loading every organisation
+   * task here made even a small bell render a multi-megabyte response. */
+  const taskIds = [...new Set(notices.map((notice) => notice.taskId))].slice(0, 30);
+  const [tasks, members] = await Promise.all([
+    tasksForIds(orgId, taskIds),
+    orgMembers(orgId),
+  ]);
   const taskById = new Map(tasks.map((t) => [t.id, t]));
   const nameOf = (id: string | null) =>
     id ? (members.find((m) => m.userId === id)?.profile.fullName ?? null) : null;

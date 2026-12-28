@@ -6,6 +6,7 @@ import { Badge, Logo } from "@/components/ui";
 import { memoryStore } from "@/lib/data";
 import { env } from "@/lib/env";
 import { getAuthContext } from "@/lib/session";
+import { safeNext } from "@/lib/redirect";
 
 export const metadata = { title: "Sign in" };
 
@@ -17,8 +18,7 @@ export default async function LoginPage({ searchParams }: { searchParams: LoginS
   /* Signed in but studio-less: they came here directly, so this is the create-your-own path. */
   if (ctx) redirect(ctx.membership ? "/app" : "/onboarding?via=direct");
 
-  // Only same-site relative paths, so ?next= can't be used as an open redirect.
-  const next = sp.next?.startsWith("/") && !sp.next.startsWith("//") ? sp.next : "/app";
+  const next = safeNext(sp.next ?? "/app");
   // The recovery link lands on ?mode=reset — same card, password-setting face.
   const mode = sp.mode === "reset" ? "reset" : "signin";
 

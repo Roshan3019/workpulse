@@ -1,12 +1,7 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
-
-/** Only same-site relative paths — prevents open redirects via ?next=. */
-function safeNext(value: string | null, fallback = "/app"): string {
-  if (!value) return fallback;
-  return value.startsWith("/") && !value.startsWith("//") ? value : fallback;
-}
+import { safeNext } from "@/lib/redirect";
 
 /**
  * A production build whose settings never arrived. Serving this instead of

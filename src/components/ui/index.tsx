@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { safeAvatarSrc } from "@/lib/avatar";
 
 /* -------------------------------------------------------------------------- */
 /* Logo                                                                       */
@@ -92,11 +93,12 @@ export function Avatar({
   size?: number;
 }) {
   const text = initials(name, email).toUpperCase();
-  if (src) {
+  const source = safeAvatarSrc(src);
+  if (source) {
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={src}
+        src={source}
         alt={name ?? "Avatar"}
         width={size}
         height={size}

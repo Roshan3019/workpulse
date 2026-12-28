@@ -257,12 +257,15 @@ check("dashboard's second and third waves run together", () => {
   return `${waves} waves`;
 });
 
-check("the bell shares the request-cached task list", () => {
+check("the bell uses bounded targeted task reads", () => {
   const src = read("src/lib/data/request-cache.ts");
-  const direct = (src.match(/\.listTasks\(/g) || []).length;
-  assert(direct === 1, `request-cache calls .listTasks() ${direct} times; only orgTasks should`);
-  assert(/orgTasks\(orgId\)/.test(src), "notificationFeed does not use orgTasks()");
-  return "1 read per request";
+  const feed = src.slice(src.indexOf("export async function notificationFeed"));
+  assert(!feed.includes(".listTasks("), "notificationFeed still queries tasks directly");
+  assert(!feed.includes("orgTasks("), "notificationFeed still loads the whole organisation");
+  assert(feed.includes("tasksForIds(orgId, taskIds)"), "notificationFeed does not use its targeted reader");
+  assert(feed.includes("syncReminders(orgId, { tz, userId })"), "reminder sync is not scoped to the signed-in member");
+  assert(src.includes("for (let offset = 0; ; offset += 500)"), "the intentional org aggregation is not paginated");
+  return "targeted bell · paginated aggregation";
 });
 
 check("task filtering navigates without a document reload", () => {

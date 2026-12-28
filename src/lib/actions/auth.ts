@@ -8,6 +8,7 @@ import { createSupabaseServerClient } from "../supabase/server";
 import { memoryStore } from "../data";
 import { emailSchema, passwordSchema, signInSchema, signUpSchema } from "../validation";
 import { getOrigin } from "../origin";
+import { safeNext } from "../redirect";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
 
@@ -43,12 +44,6 @@ export async function demoReset(): Promise<void> {
 /* -------------------------------------------------------------------------- */
 /* LIVE MODE — email + password                                               */
 /* -------------------------------------------------------------------------- */
-/** Only same-site relative paths — prevents open redirects via ?next=. */
-function safeNext(value: FormDataEntryValue | null): string {
-  const raw = typeof value === "string" ? value : "";
-  return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/app";
-}
-
 export async function signInWithPassword(
   _prev: ActionState,
   formData: FormData,
@@ -68,7 +63,7 @@ export async function signInWithPassword(
   revalidatePath("/", "layout");
   // Honour ?next= carried by the sign-in form (set by the proxy when a
   // signed-out visitor hit a protected page).
-  redirect(safeNext(formData.get("next")));
+  redirect(safeNext(formData.get("next") as string | null));
 }
 
 export async function signUpWithPassword(
@@ -87,7 +82,7 @@ export async function signUpWithPassword(
 
   // Invited visitors arrive from /invite/<token>; they must land back there
   // (not on /onboarding) once their account exists.
-  const next = safeNext(formData.get("next"));
+  const next = safeNext(formData.get("next") as string | null);
   const origin = await siteOrigin();
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signUp({
